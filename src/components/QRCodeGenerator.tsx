@@ -1,15 +1,17 @@
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
-import { Download, QrCode, Link as LinkIcon } from 'lucide-react';
+import { Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
 const PREVIEW_SIZE = 600;
 // Large enough for dense codes to stay scannable and for printing.
 const DOWNLOAD_SIZE = 1024;
+const FILE_NAME = 'qrcode.png';
 // Byte-mode capacity of the largest QR code (version 40) at error correction level M.
 const MAX_BYTES = 2331;
-// From this version on, modules get small enough that scanning becomes unreliable.
-const DENSE_VERSION = 15;
+// From this version on (about 600+ bytes), simulated phone-camera scans of the on-screen
+// preview start to fail, so warn the user before they rely on it.
+const DENSE_VERSION = 20;
 
 const QR_OPTIONS = {
   errorCorrectionLevel: 'M',
@@ -21,12 +23,52 @@ const QR_OPTIONS = {
 } as const;
 
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
+const formatNumber = (value: number) => value.toLocaleString('zh-TW');
+
+// In-app browsers (LINE, Facebook, ...) often ignore download links.
+const IN_APP_BROWSERS: [RegExp, string][] = [
+  [/\bLine\//, 'LINE'],
+  [/FBAN|FBAV|FB_IAB/, 'Facebook'],
+  [/Instagram/, 'Instagram'],
+  [/MicroMessenger/, '微信'],
+];
+
+function detectInAppBrowser(): string | null {
+  const ua = navigator.userAgent;
+  return IN_APP_BROWSERS.find(([pattern]) => pattern.test(ua))?.[1] ?? null;
+}
+
+// LINE opens a page in the phone's default browser when this parameter is set.
+function externalBrowserUrl(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('openExternalBrowser', '1');
+  return url.toString();
+}
+
+function canShareFiles(): boolean {
+  try {
+    const probe = new File([''], FILE_NAME, { type: 'image/png' });
+    return typeof navigator.share === 'function' && !!navigator.canShare?.({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+async function renderPng(content: string): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  await QRCode.toCanvas(canvas, content, { ...QR_OPTIONS, width: DOWNLOAD_SIZE });
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png'),
+  );
+}
 
 export default function QRCodeGenerator() {
   const [text, setText] = useState('');
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
   const [isDense, setIsDense] = useState(false);
+  const [inAppBrowser] = useState(detectInAppBrowser);
+  const [shareSupported] = useState(canShareFiles);
 
   // Leading/trailing whitespace is almost always accidental (e.g. from copy & paste)
   // and stops scanners from recognising a URL.
@@ -49,8 +91,8 @@ export default function QRCodeGenerator() {
       setIsDense(false);
       setError(
         bytes > MAX_BYTES
-          ? `Content is too long for a QR code (${bytes.toLocaleString('en-US')} of max ${MAX_BYTES.toLocaleString('en-US')} bytes). Each Chinese character uses 3 bytes.`
-          : 'This content cannot be turned into a QR code.',
+          ? `內容太長，無法產生 QR Code（目前 ${formatNumber(bytes)} 位元組，上限 ${formatNumber(MAX_BYTES)}）。英數字每字佔 1 位元組，中文字每字佔 3 位元組，約 ${formatNumber(Math.floor(MAX_BYTES / 3))} 個中文字就會超過。`
+          : '這段內容無法轉成 QR Code。',
       );
       return;
     }
@@ -68,7 +110,7 @@ export default function QRCodeGenerator() {
         if (cancelled) return;
         setQrImageUrl('');
         setIsDense(false);
-        setError('Failed to generate the QR code.');
+        setError('QR Code 產生失敗，請重新整理頁面後再試一次。');
       });
     return () => {
       cancelled = true;
@@ -78,15 +120,31 @@ export default function QRCodeGenerator() {
   const handleDownload = async () => {
     if (!content || !qrImageUrl) return;
     try {
-      const url = await QRCode.toDataURL(content, { ...QR_OPTIONS, width: DOWNLOAD_SIZE });
+      const blob = await renderPng(content);
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'qrcode.png';
+      a.download = FILE_NAME;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      // Some browsers start the download asynchronously; keep the URL alive for a while.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch {
-      setError('Failed to create the PNG file.');
+      setError('圖片檔產生失敗，請再試一次。');
+    }
+  };
+
+  const handleShare = async () => {
+    if (!content || !qrImageUrl) return;
+    try {
+      const blob = await renderPng(content);
+      const file = new File([blob], FILE_NAME, { type: 'image/png' });
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      // Closing the share sheet is not an error.
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      setError('無法開啟分享選單，請改用「下載 QR Code」，或長按圖片儲存。');
     }
   };
 
@@ -97,16 +155,16 @@ export default function QRCodeGenerator() {
           <div className="bg-[#f5f5f5] p-3 rounded-full mb-4">
             <QrCode className="w-8 h-8 text-[#1a1a1a]" aria-hidden="true" />
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight">QR Code Generator</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
           <p className="text-[#6b6b6b] text-sm mt-2 text-center">
-            Enter a URL or text to instantly generate a QR code.
+            輸入網址或文字，立即產生 QR Code。
           </p>
         </div>
 
         <div className="space-y-6">
           <div>
             <label htmlFor="qr-input" className="sr-only">
-              URL or text
+              網址或文字
             </label>
             <div className="relative">
               <div className="absolute top-3.5 left-0 pl-4 flex items-center pointer-events-none">
@@ -117,7 +175,7 @@ export default function QRCodeGenerator() {
                 rows={3}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="https://example.com"
+                placeholder="輸入網址或文字，例如 https://example.com"
                 autoCapitalize="off"
                 autoCorrect="off"
                 autoComplete="off"
@@ -130,8 +188,7 @@ export default function QRCodeGenerator() {
               {error && <p className="mt-3 text-red-600 text-sm text-center">{error}</p>}
               {isDense && (
                 <p className="mt-3 text-amber-700 text-sm text-center">
-                  Long content makes a dense code that is harder to scan. Shorten it if you can,
-                  and print it large.
+                  內容較長，QR Code 會很密集、比較難掃描。建議縮短內容（例如改用短網址），列印時也請印大一點。
                 </p>
               )}
             </div>
@@ -140,17 +197,49 @@ export default function QRCodeGenerator() {
           {qrImageUrl ? (
             <div className="flex flex-col items-center space-y-6">
               <div className="p-2 border border-[#e5e5e5] rounded-[16px] bg-white">
-                <img src={qrImageUrl} alt="Generated QR code" className="w-[200px] h-[200px] rounded-[8px]" />
+                <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] h-[200px] rounded-[8px]" />
               </div>
-              <button
-                type="button"
-                onClick={handleDownload}
-                aria-label="Download QR code as PNG"
-                className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                <span>Download QR Code</span>
-              </button>
+
+              {inAppBrowser && (
+                <div className="w-full flex gap-2 rounded-[12px] bg-[#f5f5f5] p-3 text-sm text-[#333333]">
+                  <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                  <p>
+                    在 {inAppBrowser} 的內建瀏覽器中，下載按鈕可能沒有反應。請
+                    <strong className="font-semibold">長按上方的 QR Code 圖片</strong>
+                    來儲存，或改用 Safari、Chrome 開啟本頁。
+                    {inAppBrowser === 'LINE' && (
+                      <>
+                        {' '}
+                        <a href={externalBrowserUrl()} className="underline font-medium">
+                          用預設瀏覽器開啟
+                        </a>
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+
+              <div className="w-full space-y-3">
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  aria-label="下載 QR Code（PNG 圖檔）"
+                  className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span>下載 QR Code</span>
+                </button>
+                {shareSupported && (
+                  <button
+                    type="button"
+                    onClick={handleShare}
+                    className="w-full flex items-center justify-center space-x-2 border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#1a1a1a] py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
+                  >
+                    <Share2 className="w-4 h-4" aria-hidden="true" />
+                    <span>分享或儲存圖片</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             !error && (
@@ -158,13 +247,13 @@ export default function QRCodeGenerator() {
                 <div className="text-[#9e9e9e]">
                   <QrCode className="w-12 h-12 opacity-20" aria-hidden="true" />
                 </div>
-                <p className="text-[#6b6b6b] text-sm font-medium">Your QR code will appear here</p>
+                <p className="text-[#6b6b6b] text-sm font-medium">QR Code 會顯示在這裡</p>
               </div>
             )
           )}
 
           <p className="text-[#6b6b6b] text-xs text-center">
-            Generated in your browser — what you type is never uploaded.
+            QR Code 在你的瀏覽器中產生，內容不會上傳。
           </p>
         </div>
       </div>
