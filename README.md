@@ -1,57 +1,85 @@
-# QR Code Generator（QR Code 產生器）
+# QR Code 產生器
 
-A modern, minimal web-based QR Code generator built with React, TypeScript, and Vite. The UI is in Traditional Chinese (zh-TW).
+簡潔的網頁版 QR Code 產生器。輸入網址或文字，立即產生 QR Code，可以下載成 PNG 或直接分享。
 
-**Live site:** https://makodo123.github.io/qr-code-generator/
+**線上使用：** https://makodo123.github.io/qr-code-generator/
 
-Enter any URL or text to instantly generate a QR Code, then download or share it as a PNG.
+<img src="docs/screenshot.png" alt="QR Code 產生器畫面" width="360">
 
-## Features
+*A minimal, fully client-side QR code generator with a Traditional Chinese UI. Built with React, TypeScript and Vite.*
 
-- Instant QR code generation as you type
-- Multi-line text, Chinese and emoji supported (UTF-8)
-- Preview rendered at 600px and downloads at 1024 × 1024, so dense codes stay scannable and print sharp
-- "分享或儲存圖片" (share/save image) button on devices that support the Web Share API, so iPhone users can save straight to Photos
-- In LINE, Facebook, Instagram and WeChat in-app browsers, where downloads often don't work, a hint explains how to long-press the image to save it (and offers to reopen the page in the default browser on LINE)
-- Clear message when content is too long (max about 2,331 bytes; most Chinese characters take 3 bytes each) and a warning when the code gets dense enough that scanning may become unreliable
-- Clean, minimal UI with Tailwind CSS, keyboard-accessible and screen-reader friendly
-- Fully client-side and self-contained: nothing you type is uploaded, and no third-party requests (the font is bundled)
+## 功能
 
-## Tech Stack
+- **邊打邊產生：** 輸入時即時更新 QR Code
+- **支援多行文字、中文與表情符號**（UTF-8 編碼）
+- **高解析度：** 預覽圖為 600px，下載檔為 1024 × 1024 PNG，內容較多時也掃得到，列印也清楚
+- **手機直接存進相簿：** 支援分享功能的裝置會顯示「分享或儲存圖片」按鈕，iPhone 可選「儲存影像」
+- **App 內建瀏覽器提示：** 在 LINE、Facebook、Instagram、微信裡開啟時，下載按鈕常常沒反應，頁面會提示改用長按圖片儲存；在 LINE 中還可一鍵改用預設瀏覽器開啟
+- **長度提醒：**
+  - 內容超過上限（約 2,331 位元組）時，會顯示目前長度與上限
+  - 內容較長、QR Code 太密時，會提醒縮短內容或印大一點
+- **隱私：** 全部在瀏覽器中完成，輸入的內容不會上傳；字型已打包在網站內，不會連線到任何第三方網站
+- **無障礙：** 可用鍵盤操作，錯誤訊息會由螢幕閱讀器念出，文字對比符合 WCAG AA
+
+## 使用方式
+
+1. 在輸入框輸入網址或任何文字（可以換行）。
+2. 下方會立即出現 QR Code。
+3. 按「下載 QR Code」存成 PNG；手機上也可以按「分享或儲存圖片」。
+
+## 常見問題
+
+**可以放多少內容？**
+上限約 2,331 位元組。英文、數字每字佔 1 位元組，中文字每字佔 3 位元組，所以大約是 2,300 個英數字或 777 個中文字。不過內容越長，QR Code 越密、越難掃描，建議盡量精簡，網址太長可以先用短網址。
+
+**按下載沒有反應？**
+如果是在 LINE、Facebook 等 App 裡開啟網頁，這些內建瀏覽器常常不支援下載。請長按 QR Code 圖片儲存，或改用 Safari、Chrome 開啟本頁。
+
+**為什麼網址前後的空白不見了？**
+前後多餘的空白通常是複製貼上時帶進來的，會讓掃描器認不出網址，所以會自動去掉。文字中間的空白和換行會保留。
+
+## 技術
 
 - **React 19** + **TypeScript**
-- **Vite** — dev server & bundler
+- **Vite**：開發伺服器與打包
 - **Tailwind CSS v4**
-- **qrcode** — QR code generation
-- **lucide-react** — icons
+- **qrcode**：產生 QR Code
+- **lucide-react**：圖示
+- **@fontsource-variable/inter**：打包在網站內的 Inter 字型
 
-## Getting Started
+## 本機開發
 
-**Prerequisites:** Node.js
+需要先安裝 Node.js（建議 22 以上）。
 
-1. Install dependencies:
+1. 安裝套件：
    ```bash
    npm install
    ```
 
-2. Start the dev server:
+2. 啟動開發伺服器：
    ```bash
    npm run dev
    ```
 
-3. Open [http://localhost:3000/qr-code-generator/](http://localhost:3000/qr-code-generator/) in your browser.
+3. 用瀏覽器開啟 http://localhost:3000/qr-code-generator/
 
-   The dev server only listens on your own machine. To test from a phone on the same network, run `npm run dev -- --host` (anyone on that network can then reach the dev server, so only do this on a trusted network).
+開發伺服器預設只有本機連得到。若要用同一網路的手機測試，請執行：
 
-## Scripts
+```bash
+npm run dev -- --host
+```
 
-| Command | Description |
+這樣同一網路的任何人都連得到開發伺服器，只在可信任的網路使用。
+
+### 指令
+
+| 指令 | 說明 |
 |---|---|
-| `npm run dev` | Start development server |
-| `npm run build` | Build for production |
-| `npm run preview` | Preview production build |
-| `npm run lint` | Type check with TypeScript |
+| `npm run dev` | 啟動開發伺服器 |
+| `npm run build` | 打包正式版到 `dist/` |
+| `npm run preview` | 預覽打包後的正式版 |
+| `npm run lint` | 用 TypeScript 做型別檢查 |
 
-## Deployment
+## 部署
 
-Every push is built and type-checked by GitHub Actions (`.github/workflows/deploy.yml`). Pushes to `master` are also deployed to GitHub Pages at https://makodo123.github.io/qr-code-generator/.
+`.github/workflows/deploy.yml` 會在每次推送時自動做型別檢查和打包。推送到 `master` 時，還會自動部署到 GitHub Pages：https://makodo123.github.io/qr-code-generator/
