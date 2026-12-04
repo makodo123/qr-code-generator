@@ -1,18 +1,20 @@
-# QR Code Generator
+# QR Code Generator（QR Code 產生器）
 
-A modern, minimal web-based QR Code generator built with React, TypeScript, and Vite. The interface is in Traditional Chinese (zh-TW).
+A modern, minimal web-based QR Code generator built with React, TypeScript, and Vite. The UI is in Traditional Chinese (zh-TW).
 
-Enter any URL or text to instantly generate a QR Code, then download it as a PNG.
+**Live site:** https://makodo123.github.io/qr-code-generator/
+
+Enter any URL or text to instantly generate a QR Code, then download or share it as a PNG.
 
 ## Features
 
 - Instant QR code generation as you type
 - Multi-line text, Chinese and emoji supported (UTF-8)
-- Download QR code as a 1024 × 1024 PNG, sharp enough to print
-- "Share or save image" button on phones (Web Share API), so iPhone users can save straight to Photos
+- Preview rendered at 600px and downloads at 1024 × 1024, so dense codes stay scannable and print sharp
+- "分享或儲存圖片" (share/save image) button on devices that support the Web Share API, so iPhone users can save straight to Photos
 - In LINE, Facebook, Instagram and WeChat in-app browsers, where downloads often don't work, a hint explains how to long-press the image to save it (and offers to reopen the page in the default browser on LINE)
-- Clear message when content is too long (max about 2,331 bytes; most Chinese characters take 3 bytes each) and a warning when the code gets too dense to scan reliably
-- Clean, minimal UI with Tailwind CSS
+- Clear message when content is too long (max about 2,331 bytes; most Chinese characters take 3 bytes each) and a warning when the code gets dense enough that scanning may become unreliable
+- Clean, minimal UI with Tailwind CSS, keyboard-accessible and screen-reader friendly
 - Fully client-side and self-contained: nothing you type is uploaded, and no third-party requests (the font is bundled)
 
 ## Tech Stack
@@ -52,4 +54,4 @@ Enter any URL or text to instantly generate a QR Code, then download it as a PNG
 
 ## Deployment
 
-Every push is built and type-checked by GitHub Actions (`.github/workflows/deploy.yml`). Pushes to `master` are also deployed to GitHub Pages.
+Every push is built and type-checked by GitHub Actions (`.github/workflows/deploy.yml`). Pushes to `master` are also deployed to GitHub Pages at https://makodo123.github.io/qr-code-generator/.
