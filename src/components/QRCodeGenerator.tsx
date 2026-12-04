@@ -69,6 +69,7 @@ export default function QRCodeGenerator() {
   const [isDense, setIsDense] = useState(false);
   const [inAppBrowser] = useState(detectInAppBrowser);
   const [shareSupported] = useState(canShareFiles);
+  const [png, setPng] = useState<{ content: string; blob: Blob } | null>(null);
 
   // Leading/trailing whitespace is almost always accidental (e.g. from copy & paste)
   // and stops scanners from recognising a URL.
@@ -117,11 +118,35 @@ export default function QRCodeGenerator() {
     };
   }, [content]);
 
+  // Render the PNG ahead of time: Safari only allows navigator.share() right after a tap,
+  // so there must be no waiting between the tap and the share/download.
+  useEffect(() => {
+    if (!qrImageUrl) {
+      setPng(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      renderPng(content)
+        .then((blob) => {
+          if (!cancelled) setPng({ content, blob });
+        })
+        .catch(() => {
+          // Rendered again on demand when the user taps a button.
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [qrImageUrl, content]);
+
+  const readyPng = png?.content === content ? png.blob : null;
+
   const handleDownload = async () => {
     if (!content || !qrImageUrl) return;
     try {
-      const blob = await renderPng(content);
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(readyPng ?? (await renderPng(content)));
       const a = document.createElement('a');
       a.href = url;
       a.download = FILE_NAME;
@@ -138,7 +163,7 @@ export default function QRCodeGenerator() {
   const handleShare = async () => {
     if (!content || !qrImageUrl) return;
     try {
-      const blob = await renderPng(content);
+      const blob = readyPng ?? (await renderPng(content));
       const file = new File([blob], FILE_NAME, { type: 'image/png' });
       await navigator.share({ files: [file] });
     } catch (e) {
