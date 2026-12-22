@@ -1,0 +1,62 @@
+import QRCode from 'qrcode';
+
+export const QR_OPTIONS = {
+  errorCorrectionLevel: 'M',
+  margin: 2,
+  color: {
+    dark: '#1a1a1a',
+    light: '#ffffff',
+  },
+} as const;
+
+// Byte-mode capacity of the largest QR code (version 40) at error correction level M.
+export const MAX_BYTES = 2331;
+// Digits are packed tighter than bytes, so this is the most characters any content can have.
+// Longer input is rejected without encoding it, which would freeze the page for seconds.
+export const MAX_CHARS = 5596;
+// From this version on (about 600+ bytes), simulated phone-camera scans of the on-screen
+// preview start to fail, so warn the user before they rely on it.
+export const DENSE_VERSION = 20;
+
+// Whitespace plus invisible characters (zero-width space, text-direction marks, ...) that come
+// along when copying from web pages, chats or contact lists.
+const INVISIBLE = /[\s\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/;
+
+export function trimInvisible(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && INVISIBLE.test(value[start])) start++;
+  while (end > start && INVISIBLE.test(value[end - 1])) end--;
+  return value.slice(start, end);
+}
+
+const byteLength = (value: string) => new TextEncoder().encode(value).length;
+const formatNumber = (value: number) => value.toLocaleString('zh-TW');
+
+/** Checks whether the content fits in a QR code, and whether that code would be hard to scan. */
+export function checkContent(content: string): { isDense: boolean } | { error: string } {
+  try {
+    if (content.length > MAX_CHARS) throw new Error('content too long');
+    return { isDense: QRCode.create(content, QR_OPTIONS).version >= DENSE_VERSION };
+  } catch {
+    const bytes = byteLength(content);
+    return {
+      error:
+        bytes > MAX_BYTES
+          ? `內容太長，無法產生 QR Code（目前 ${formatNumber(bytes)} 位元組，上限 ${formatNumber(MAX_BYTES)} 位元組）。英數字每字佔 1 位元組，中文字每字佔 3 位元組，最多約 ${formatNumber(Math.floor(MAX_BYTES / 3))} 個中文字。`
+          : '這段內容無法轉成 QR Code。',
+    };
+  }
+}
+
+// In-app browsers (LINE, Facebook, ...) often ignore download links.
+const IN_APP_BROWSERS: [RegExp, string][] = [
+  [/\bLine\//, 'LINE'],
+  [/FBAN|FBAV|FB_IAB/, 'Facebook'],
+  [/Instagram/, 'Instagram'],
+  [/MicroMessenger/, '微信'],
+];
+
+export function detectInAppBrowser(userAgent: string): string | null {
+  return IN_APP_BROWSERS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? null;
+}
