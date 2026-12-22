@@ -38,6 +38,9 @@
 **出現「隱私保護功能會讓產生的圖片變成雜訊」？**
 Tor Browser 或開啟防指紋功能的 Firefox 會打亂網頁產生的圖片。請允許本網站使用 canvas 圖片資料後重新整理頁面，或改用其他瀏覽器。
 
+**畫面沒有排版、只剩文字和按鈕？**
+瀏覽器版本太舊。請更新瀏覽器，建議使用 Safari 16.4、Chrome 111 或 Firefox 128 以上的版本。
+
 **為什麼網址前後的空白不見了？**
 前後多餘的空白和看不見的字元（例如零寬空格）通常是複製貼上時帶進來的，會讓掃描器認不出網址，所以會自動去掉。文字中間的空白和換行會保留。
 
@@ -52,7 +55,7 @@ Tor Browser 或開啟防指紋功能的 Firefox 會打亂網頁產生的圖片�
 
 ## 本機開發
 
-需要先安裝 Node.js（建議 22 以上）。
+需要先安裝 Node.js（22.18 以上）。
 
 1. 安裝套件：
    ```bash
@@ -82,7 +85,9 @@ npm run dev -- --host
 | `npm run build` | 打包正式版到 `dist/` |
 | `npm run preview` | 預覽打包後的正式版 |
 | `npm run lint` | 用 TypeScript 做型別檢查 |
+| `npm test` | 執行單元測試 |
+| `npm run test:e2e` | 打包後用 Chromium 執行整合測試（第一次請先執行 `npx playwright install chromium`） |
 
 ## 部署
 
-`.github/workflows/deploy.yml` 會在每次推送時自動做型別檢查和打包。推送到 `master` 時，還會自動部署到 GitHub Pages：https://makodo123.github.io/qr-code-generator/
+`.github/workflows/deploy.yml` 會在每次推送時自動做型別檢查、打包和測試。推送到 `master` 時，還會自動部署到 GitHub Pages：https://makodo123.github.io/qr-code-generator/

@@ -1,57 +1,13 @@
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { QR_OPTIONS, checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
 const PREVIEW_SIZE = 600;
 // Large enough for dense codes to stay scannable and for printing.
 const DOWNLOAD_SIZE = 1024;
 const FILE_NAME = 'qrcode.png';
-// Byte-mode capacity of the largest QR code (version 40) at error correction level M.
-const MAX_BYTES = 2331;
-// Digits are packed tighter than bytes, so this is the most characters any content can have.
-// Longer input is rejected without encoding it, which would freeze the page for seconds.
-const MAX_CHARS = 5596;
-// From this version on (about 600+ bytes), simulated phone-camera scans of the on-screen
-// preview start to fail, so warn the user before they rely on it.
-const DENSE_VERSION = 20;
-
-const QR_OPTIONS = {
-  errorCorrectionLevel: 'M',
-  margin: 2,
-  color: {
-    dark: '#1a1a1a',
-    light: '#ffffff',
-  },
-} as const;
-
-// Whitespace plus invisible characters (zero-width space, text-direction marks, ...) that come
-// along when copying from web pages, chats or contact lists.
-const INVISIBLE = /[\s\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/;
-
-function trimInvisible(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && INVISIBLE.test(value[start])) start++;
-  while (end > start && INVISIBLE.test(value[end - 1])) end--;
-  return value.slice(start, end);
-}
-
-const byteLength = (value: string) => new TextEncoder().encode(value).length;
-const formatNumber = (value: number) => value.toLocaleString('zh-TW');
-
-// In-app browsers (LINE, Facebook, ...) often ignore download links.
-const IN_APP_BROWSERS: [RegExp, string][] = [
-  [/\bLine\//, 'LINE'],
-  [/FBAN|FBAV|FB_IAB/, 'Facebook'],
-  [/Instagram/, 'Instagram'],
-  [/MicroMessenger/, '微信'],
-];
-
-function detectInAppBrowser(): string | null {
-  const ua = navigator.userAgent;
-  return IN_APP_BROWSERS.find(([pattern]) => pattern.test(ua))?.[1] ?? null;
-}
 
 // LINE opens a page in the phone's default browser when this parameter is set.
 function externalBrowserUrl(): string {
@@ -106,10 +62,11 @@ export default function QRCodeGenerator() {
   const [text, setText] = useState('');
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
-  // A failed download/share. Tied to the content it happened for, so it disappears on edit.
+  // A failed download/share. Tied to the content it happened for, because it can still arrive
+  // after the user has started typing something else.
   const [actionError, setActionError] = useState<{ content: string; message: string } | null>(null);
   const [isDense, setIsDense] = useState(false);
-  const [inAppBrowser] = useState(detectInAppBrowser);
+  const [inAppBrowser] = useState(() => detectInAppBrowser(navigator.userAgent));
   const [shareSupported] = useState(canShareFiles);
   const [png, setPng] = useState<{ content: string; blob: Blob } | null>(null);
 
@@ -125,19 +82,11 @@ export default function QRCodeGenerator() {
       return;
     }
 
-    let version: number;
-    try {
-      if (content.length > MAX_CHARS) throw new Error('content too long');
-      version = QRCode.create(content, QR_OPTIONS).version;
-    } catch {
-      const bytes = byteLength(content);
+    const result = checkContent(content);
+    if ('error' in result) {
       setQrImageUrl('');
       setIsDense(false);
-      setError(
-        bytes > MAX_BYTES
-          ? `內容太長，無法產生 QR Code（目前 ${formatNumber(bytes)} 位元組，上限 ${formatNumber(MAX_BYTES)} 位元組）。英數字每字佔 1 位元組，中文字每字佔 3 位元組，最多約 ${formatNumber(Math.floor(MAX_BYTES / 3))} 個中文字。`
-          : '這段內容無法轉成 QR Code。',
-      );
+      setError(result.error);
       return;
     }
 
@@ -156,7 +105,7 @@ export default function QRCodeGenerator() {
       .then((url) => {
         if (cancelled) return;
         setQrImageUrl(url);
-        setIsDense(version >= DENSE_VERSION);
+        setIsDense(result.isDense);
         setError('');
       })
       .catch(() => {
@@ -233,7 +182,7 @@ export default function QRCodeGenerator() {
 
   return (
     <main className="min-h-screen bg-[#f5f5f5] flex items-center justify-center p-4 font-sans text-[#1a1a1a]">
-      <div className="bg-white rounded-[24px] shadow-[0_2px_8px_rgba(0,0,0,0.04)] w-full max-w-md p-8 pt-10">
+      <div className="bg-white rounded-[24px] shadow-[0_2px_8px_rgba(0,0,0,0.04)] w-full max-w-md p-[min(2rem,8vw)] pt-10">
         <div className="flex flex-col items-center mb-8">
           <div className="bg-[#f5f5f5] p-3 rounded-full mb-4">
             <QrCode className="w-8 h-8 text-[#1a1a1a]" aria-hidden="true" />
@@ -258,7 +207,10 @@ export default function QRCodeGenerator() {
                 id="qr-input"
                 rows={3}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setActionError(null);
+                }}
                 placeholder="輸入網址或文字，例如 https://example.com"
                 autoCapitalize="off"
                 autoCorrect="off"
@@ -270,6 +222,7 @@ export default function QRCodeGenerator() {
               />
             </div>
             <div id="qr-status" role="status" aria-live="polite">
+              {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
               {error && <p className="mt-3 text-red-600 text-sm text-center">{error}</p>}
               {isDense && (
                 <p className="mt-3 text-amber-700 text-sm text-center">
@@ -282,7 +235,8 @@ export default function QRCodeGenerator() {
           {qrImageUrl ? (
             <div className="flex flex-col items-center space-y-6">
               <div className="p-2 border border-[#e5e5e5] rounded-[16px] bg-white">
-                <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] h-[200px] rounded-[8px]" />
+                {/* No rounded corners: they cut into the corner marks of dense codes. */}
+                <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] h-auto aspect-square" />
               </div>
 
               {inAppBrowser && (
