@@ -7,12 +7,15 @@ import { checkContact } from '../src/lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../src/lib/fileName.ts';
 import {
   MAX_BYTES,
+  MAX_BYTES_WITH_LOGO,
   MAX_CHARS,
   QR_OPTIONS,
   checkContent,
   detectInAppBrowser,
+  qrOptions,
   trimInvisible,
 } from '../src/lib/qr.ts';
+import { DEFAULT_STYLE, colorWarning, fitLogo, logoArea, type Logo } from '../src/lib/style.ts';
 import { createSvg } from '../src/lib/svg.ts';
 import { findTracking } from '../src/lib/tracking.ts';
 import { checkWifi } from '../src/lib/wifi.ts';
@@ -144,41 +147,47 @@ test('file names show what the code is for, without leaking secrets', () => {
   assert.equal(`${wifiFileName('///')}.png`, 'qrcode-wifi.png');
 });
 
+/** Works out which modules of an SVG file are dark, from its path. */
+function readSvg(svg: string): number[][] {
+  // Even-odd fill: a module is dark if an odd number of vertical edges lie to its left.
+  const full = Number(/viewBox="0 0 (\d+)/.exec(svg)![1]);
+  const path = /evenodd" d="([^"]+)"/.exec(svg)![1];
+  const crossings = Array.from({ length: full }, () => new Uint8Array(full + 1));
+  let [x, y, startX, startY] = [0, 0, 0, 0];
+  const vertical = (to: number) => {
+    for (let row = Math.min(y, to); row < Math.max(y, to); row++) crossings[row][x] ^= 1;
+    y = to;
+  };
+  for (const [, command, a, b] of path.matchAll(/([MHVz])(\d+)?(?: (\d+))?/g)) {
+    if (command === 'M') [x, y, startX, startY] = [+a, +b, +a, +b];
+    else if (command === 'H') x = +a;
+    else if (command === 'V') vertical(+a);
+    else {
+      assert.ok(x === startX || y === startY, 'closing lines must not be diagonal');
+      vertical(startY);
+      x = startX;
+    }
+  }
+  return crossings.map((row) => {
+    let dark = 0;
+    return Array.from({ length: full }, (_, column) => (dark ^= row[column]));
+  });
+}
+
 test('createSvg fills exactly the dark modules, with a margin of 4', () => {
   for (const content of ['a', 'https://example.com/a?b=1', '繁體中文 🎉'.repeat(20), 'x'.repeat(MAX_BYTES)]) {
     const svg = createSvg(content);
-    const { modules } = QRCode.create(content, QR_OPTIONS);
-    const full = modules.size + 8;
-    assert.ok(svg.includes(`viewBox="0 0 ${full} ${full}"`));
     assert.ok(!svg.includes('stroke'));
-
-    // Even-odd fill: a module is dark if an odd number of vertical edges lie to its left.
-    const path = /evenodd" d="([^"]+)"/.exec(svg)![1];
-    const crossings = Array.from({ length: full }, () => new Uint8Array(full + 1));
-    let [x, y, startX, startY] = [0, 0, 0, 0];
-    const vertical = (to: number) => {
-      for (let row = Math.min(y, to); row < Math.max(y, to); row++) crossings[row][x] ^= 1;
-      y = to;
-    };
-    for (const [, command, a, b] of path.matchAll(/([MHVz])(\d+)?(?: (\d+))?/g)) {
-      if (command === 'M') [x, y, startX, startY] = [+a, +b, +a, +b];
-      else if (command === 'H') x = +a;
-      else if (command === 'V') vertical(+a);
-      else {
-        assert.ok(x === startX || y === startY, 'closing lines must not be diagonal');
-        vertical(startY);
-        x = startX;
-      }
-    }
-    for (let row = 0; row < full; row++) {
-      let dark = 0;
-      for (let column = 0; column < full; column++) {
-        dark ^= crossings[row][column];
-        const [r, c] = [row - 4, column - 4];
+    const { modules } = QRCode.create(content, QR_OPTIONS);
+    const rows = readSvg(svg);
+    assert.equal(rows.length, modules.size + 8);
+    rows.forEach((row, y) =>
+      row.forEach((dark, x) => {
+        const [r, c] = [y - 4, x - 4];
         const inside = r >= 0 && c >= 0 && r < modules.size && c < modules.size;
-        assert.equal(dark, inside ? modules.get(r, c) : 0, `row ${row}, column ${column}`);
-      }
-    }
+        assert.equal(dark, inside ? modules.get(r, c) : 0, `row ${y}, column ${x}`);
+      }),
+    );
   }
 });
 
@@ -276,4 +285,84 @@ test('checkContact stays fast on huge input', () => {
     checkContact({ ...contact, website: text });
   }
   assert.ok(performance.now() - start < 3000);
+});
+
+// Only the browser draws the logo itself, so the tests do not need a real canvas.
+const logo = (width: number, height: number) =>
+  ({ width, height, dataUrl: 'data:image/png;base64,TEST', source: null as unknown }) as Logo;
+
+test('colorWarning accepts readable colours and explains the others', () => {
+  for (const [dark, light] of [['#1a1a1a', '#ffffff'], ['#dc2626', '#ffffff'], ['#0d9488', '#ffffff'], ['#7c2d12', '#fde68a']]) {
+    assert.equal(colorWarning({ dark, light }), null, `${dark} on ${light}`);
+  }
+  for (const [dark, light] of [['#facc15', '#ffffff'], ['#9ca3af', '#d1d5db'], ['#ffffff', '#ffffff'], ['#000000', '#000000']]) {
+    assert.match(colorWarning({ dark, light })!, /太接近/, `${dark} on ${light}`);
+  }
+  assert.match(colorWarning({ dark: '#ffffff', light: '#1a1a1a' })!, /比背景淺/);
+});
+
+test('the area behind the logo is centred, inside the limit and big enough for the logo', () => {
+  for (let modules = 21; modules <= 177; modules += 4) {
+    for (const [width, height] of [[1, 1], [3, 1], [1, 3], [1000, 10], [1, 500], [1024, 768]]) {
+      const area = logoArea(modules, { width, height });
+      assert.ok(area.width % 2 === 1 && area.height % 2 === 1);
+      assert.ok(area.width * area.height <= modules ** 2 * 0.07, `${modules}: ${area.width} x ${area.height}`);
+      const image = fitLogo(area, { width, height });
+      assert.ok(image.width > 0 && image.width <= area.width - 1 && image.height <= area.height - 1);
+      assert.ok(Math.abs(image.width / image.height / (width / height) - 1) < 1e-9, 'keeps its shape');
+    }
+  }
+});
+
+test('codes still decode when everything behind the logo is wrong', () => {
+  const style = { ...DEFAULT_STYLE, logo: logo(1, 1) };
+  for (const length of [1, 10, 25, 60, 120, 250, 500]) {
+    const content = 'https://example.com/?q='.repeat(30).slice(0, length);
+    const { modules } = QRCode.create(content, qrOptions(style));
+    const area = logoArea(modules.size, style.logo);
+    const scale = 6;
+    const side = (modules.size + 8) * scale;
+    const pixels = new Uint8ClampedArray(side * side * 4).fill(255);
+    const centre = (modules.size - 1) / 2;
+    for (let y = 0; y < side; y++) {
+      for (let x = 0; x < side; x++) {
+        const [row, column] = [Math.floor(y / scale) - 4, Math.floor(x / scale) - 4];
+        if (row < 0 || column < 0 || row >= modules.size || column >= modules.size) continue;
+        const hidden = Math.abs(row - centre) < area.height / 2 && Math.abs(column - centre) < area.width / 2;
+        if (!!modules.get(row, column) !== hidden) pixels.fill(0, (y * side + x) * 4, (y * side + x) * 4 + 3);
+      }
+    }
+    assert.equal(jsQR(pixels, side, side)?.data, content, `${length} characters`);
+  }
+});
+
+test('checkContent allows less content next to a logo', () => {
+  const style = { ...DEFAULT_STYLE, logo: logo(1, 1) };
+  assert.ok('isDense' in checkContent('a'.repeat(MAX_BYTES_WITH_LOGO), style));
+  const over = checkContent('a'.repeat(MAX_BYTES_WITH_LOGO + 1), style);
+  assert.ok('error' in over && over.error.includes('移除 Logo'));
+  const wayOver = checkContent('a'.repeat(MAX_BYTES + 1), style);
+  assert.ok('error' in wayOver && wayOver.error.startsWith('內容太長'), 'removing the logo would not be enough');
+});
+
+test('createSvg uses the chosen colours and puts the logo in the middle', () => {
+  const plain = createSvg('abc');
+  assert.ok(plain.includes('fill="#000000"') && plain.includes('fill="#ffffff"') && !plain.includes('<image'));
+  const svg = createSvg('abc', { dark: '#123456', light: '#fedcba', logo: logo(2, 1) });
+  assert.ok(svg.includes('fill="#123456"') && svg.includes('fill="#fedcba"') && !svg.includes('#000000'));
+  const rows = readSvg(svg);
+  const [, x, y, width, height] = /<image x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(svg)!.map(Number);
+  assert.ok(Math.abs(2 * x + width - rows.length) < 1e-9 && Math.abs(2 * y + height - rows.length) < 1e-9);
+
+  // No dark modules behind the logo, and all others unchanged.
+  const { modules } = QRCode.create('abc', qrOptions({ ...DEFAULT_STYLE, logo: logo(2, 1) }));
+  const area = logoArea(modules.size, { width: 2, height: 1 });
+  const centre = (modules.size - 1) / 2;
+  for (let r = 0; r < modules.size; r++) {
+    for (let c = 0; c < modules.size; c++) {
+      const hidden = Math.abs(r - centre) < area.height / 2 && Math.abs(c - centre) < area.width / 2;
+      assert.equal(rows[r + 4][c + 4], hidden ? 0 : modules.get(r, c), `row ${r}, column ${c}`);
+    }
+  }
+  assert.ok(svg.includes('xlink:href="data:image/png;base64,TEST"'));
 });

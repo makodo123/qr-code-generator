@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
-import { QR_OPTIONS } from './qr.ts';
+import { qrOptions } from './qr.ts';
+import { DEFAULT_STYLE, fitLogo, logoArea } from './style.ts';
 
 // The QR standard asks for 4 blank modules, which matters when printing on a coloured background.
 const MARGIN = 4;
@@ -54,15 +55,32 @@ function outlinePath(size: number, isDark: (x: number, y: number) => boolean): s
 }
 
 /** The code as a vector image, for printing at any size. */
-export function createSvg(content: string): string {
-  const { modules } = QRCode.create(content, QR_OPTIONS);
+export function createSvg(content: string, style = DEFAULT_STYLE): string {
+  const { modules } = QRCode.create(content, qrOptions(style));
   const { size } = modules;
+  // Leave out the modules behind the logo. Covering them would leave hairlines at the edges.
+  const area = style.logo ? logoArea(size, style.logo) : { width: 0, height: 0 };
+  const centre = (size - 1) / 2;
+  const isHidden = (x: number, y: number) =>
+    Math.abs(x - centre) < area.width / 2 && Math.abs(y - centre) < area.height / 2;
   const isDark = (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < size && y < size && !!modules.get(y, x);
+    x >= 0 && y >= 0 && x < size && y < size && !!modules.get(y, x) && !isHidden(x, y);
   const full = size + 2 * MARGIN;
+  // Pure black unless a colour was chosen, because it prints best.
+  const dark = style.dark === DEFAULT_STYLE.dark ? '#000000' : style.dark;
+
+  let logo = '';
+  if (style.logo) {
+    const { width, height } = fitLogo(area, style.logo);
+    // "xlink:href" instead of "href", which older design programs do not know.
+    logo =
+      `<image x="${(full - width) / 2}" y="${(full - height) / 2}" width="${width}" height="${height}"` +
+      ` xlink:href="${style.logo.dataUrl}"/>`;
+  }
+
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 ${full} ${full}">` +
-    `<path fill="#ffffff" d="M0 0H${full}V${full}H0z"/>` +
-    `<path fill="#000000" fill-rule="evenodd" d="${outlinePath(size, isDark)}"/></svg>\n`
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 ${full} ${full}">` +
+    `<path fill="${style.light}" d="M0 0H${full}V${full}H0z"/>` +
+    `<path fill="${dark}" fill-rule="evenodd" d="${outlinePath(size, isDark)}"/>${logo}</svg>\n`
   );
 }

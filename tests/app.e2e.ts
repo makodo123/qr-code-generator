@@ -21,6 +21,21 @@ const wifiName = (page: Page) => page.getByRole('textbox', { name: '網路名稱
 const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' });
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
 
+const styleSummary = (page: Page) => page.getByText('自訂顏色和 Logo');
+const logoInput = (page: Page) => page.getByLabel(/Logo/).and(page.locator('input'));
+
+function pngFile(width: number, height: number, color: [number, number, number]) {
+  const png = new PNG({ width, height });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([...color, 255], i);
+  return { name: 'logo.png', mimeType: 'image/png', buffer: PNG.sync.write(png) };
+}
+
+function pixel(buffer: Buffer, x: number, y: number) {
+  const png = PNG.sync.read(buffer);
+  const start = (Math.floor(y * png.height) * png.width + Math.floor(x * png.width)) * 4;
+  return [...png.data.subarray(start, start + 3)];
+}
+
 async function download(page: Page, button = downloadButton(page)) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
   return { name: file.suggestedFilename(), data: await readFile(await file.path()) };
@@ -195,6 +210,17 @@ test('keyboard only, with a focus outline in high-contrast mode', async ({ page 
   await expect(qrImage(page)).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: '清除網址或文字' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  const styleToggle = page.locator('summary');
+  await expect(styleToggle).toBeFocused();
+  await expect(styleToggle).not.toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('圖案顏色')).toBeFocused();
+  await expect(page.getByLabel('圖案顏色')).not.toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('圖案顏色')).toBeHidden();
   await page.keyboard.press('Tab');
   await expect(downloadButton(page)).toBeFocused();
   await expect(downloadButton(page)).not.toHaveCSS('outline-style', 'none');
@@ -420,4 +446,99 @@ test('contact card: phones show the right keyboard and offer to fill in the deta
   // A Wi-Fi password must never be stored or suggested by the browser.
   await wifiMode(page).click();
   await expect(wifiPassword(page)).toHaveAttribute('autocomplete', 'off');
+});
+
+test('colours: change the image, warn when hard to scan, and can be reset', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('colours');
+  await styleSummary(page).click();
+  await page.getByLabel('圖案顏色').fill('#1e3a8a');
+  await page.getByLabel('背景顏色').fill('#fef3c7');
+  const file = (await download(page)).data;
+  expect(decode(file)).toBe('colours');
+  expect(pixel(file, 0.01, 0.01)).toEqual([0xfe, 0xf3, 0xc7]);
+  // Just inside the margin is the corner mark.
+  expect(pixel(file, 0.1, 0.1)).toEqual([0x1e, 0x3a, 0x8a]);
+  const svg = (await download(page, svgButton(page))).data.toString();
+  expect(svg).toContain('#1e3a8a');
+  expect(svg).toContain('#fef3c7');
+
+  await page.getByLabel('圖案顏色').fill('#fde047');
+  await expect(page.getByRole('status')).toContainText('太接近');
+  await page.getByLabel('背景顏色').fill('#000000');
+  await expect(page.getByRole('status')).toContainText('比背景淺');
+  await page.getByRole('button', { name: '恢復預設顏色' }).click();
+  await expect(page.getByRole('status')).toHaveText('已產生 QR Code。');
+  expect(pixel((await download(page)).data, 0.1, 0.1)).toEqual([0x1a, 0x1a, 0x1a]);
+});
+
+test('logo: is drawn in the middle, stays scannable, and can be replaced and removed', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('https://example.com/logo');
+  await styleSummary(page).click();
+  const red = pngFile(300, 300, [220, 38, 38]);
+  await logoInput(page).setInputFiles(red);
+  await expect(page.getByRole('img', { name: '目前的 Logo' })).toBeVisible();
+  let file = (await download(page)).data;
+  expect(decode(file)).toBe('https://example.com/logo');
+  expect(pixel(file, 0.5, 0.5)).toEqual([220, 38, 38]);
+  expect((await download(page, svgButton(page))).data.toString()).toContain('xlink:href="data:image/png;base64,');
+
+  // A very wide logo, and the other types of codes, keep working.
+  await logoInput(page).setInputFiles(pngFile(900, 100, [0, 0, 0]));
+  await contactMode(page).click();
+  await contactField(page, '姓名').fill('王小明');
+  await contactField(page, '手機').fill('0912345678');
+  file = (await download(page)).data;
+  expect(decode(file)).toContain('TEL;TYPE=CELL:0912345678');
+  expect(pixel(file, 0.5, 0.5)).toEqual([0, 0, 0]);
+
+  await page.getByRole('button', { name: '移除 Logo' }).click();
+  await expect(page.getByRole('img', { name: '目前的 Logo' })).toHaveCount(0);
+  await logoInput(page).setInputFiles(red);
+  await expect(page.getByRole('img', { name: '目前的 Logo' })).toBeVisible();
+});
+
+test('logo: a long text is explained, and removing the logo helps', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('a'.repeat(1500));
+  await expect(qrImage(page)).toBeVisible();
+  await styleSummary(page).click();
+  await logoInput(page).setInputFiles(pngFile(50, 50, [0, 0, 0]));
+  await expect(page.getByRole('status')).toContainText('請縮短內容或移除 Logo');
+  await expect(downloadButton(page)).toHaveCount(0);
+  await page.getByRole('button', { name: '移除 Logo' }).click();
+  await expect(qrImage(page)).toBeVisible();
+});
+
+test('logo: unusable files are explained and change nothing', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('abc');
+  await styleSummary(page).click();
+  await logoInput(page).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await expect(page.getByRole('alert')).toContainText('無法讀取這張圖片');
+  await logoInput(page).setInputFiles({ name: 'b.png', mimeType: 'image/png', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) });
+  await expect(page.getByRole('alert')).toContainText('10 MB');
+  expect(decode((await download(page)).data)).toBe('abc');
+  await logoInput(page).setInputFiles(pngFile(50, 50, [0, 0, 0]));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('logo: an SVG file cannot run scripts or load anything', async ({ page, baseURL }) => {
+  const urls: string[] = [];
+  page.on('request', (request) => urls.push(request.url()));
+  await page.goto('');
+  await input(page).fill('abc');
+  await styleSummary(page).click();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" onload="window.injected = 1">
+    <script>window.injected = 1</script><image href="https://example.com/?leak" width="200" height="100"/>
+    <rect width="200" height="100" fill="#00ff00"/></svg>`;
+  await logoInput(page).setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+  await expect(page.getByRole('img', { name: '目前的 Logo' })).toBeVisible();
+  const file = (await download(page)).data;
+  expect(pixel(file, 0.5, 0.5)).toEqual([0, 255, 0]);
+  // Only pixels end up in the result, not the original file.
+  expect((await download(page, svgButton(page))).data.toString()).not.toMatch(/script|leak|onload/);
+  expect(await page.evaluate(() => 'injected' in window)).toBe(false);
+  expect(urls.filter((url) => !/^(data|blob):/.test(url) && !url.startsWith(baseURL!))).toEqual([]);
 });
