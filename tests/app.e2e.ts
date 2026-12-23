@@ -182,6 +182,8 @@ test.describe('in LINE', () => {
 test('keyboard only, with a focus outline in high-contrast mode', async ({ page }) => {
   await page.emulateMedia({ forcedColors: 'active' });
   await page.goto('');
+  // Unlike clicks, key presses do not wait: on a busy machine the page may still be empty.
+  await expect(page.getByRole('radio', { name: '網址或文字' })).toBeAttached();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('radio', { name: '網址或文字' })).toBeFocused();
   await page.keyboard.press('Tab');
