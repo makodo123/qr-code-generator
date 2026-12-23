@@ -1,13 +1,27 @@
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
-import { Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { textFileName, wifiFileName } from '../lib/fileName.ts';
 import { QR_OPTIONS, checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
+import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
+import ClearableField from './ClearableField.tsx';
+import WifiFields from './WifiFields.tsx';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
 const PREVIEW_SIZE = 600;
 // Large enough for dense codes to stay scannable and for printing.
 const DOWNLOAD_SIZE = 1024;
-const FILE_NAME = 'qrcode.png';
+
+const MODES = [
+  { value: 'text', label: '網址或文字' },
+  { value: 'wifi', label: 'Wi-Fi' },
+] as const;
+type Mode = (typeof MODES)[number]['value'];
+
+const SECONDARY_BUTTON =
+  'flex-1 flex items-center justify-center space-x-2 border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#1a1a1a] py-3.5 px-3 rounded-[16px] transition-colors font-medium text-sm whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]';
+
+const EMPTY_NETWORK: WifiNetwork = { name: '', password: '', open: false, hidden: false };
 
 // LINE opens a page in the phone's default browser when this parameter is set.
 function externalBrowserUrl(): string {
@@ -18,11 +32,20 @@ function externalBrowserUrl(): string {
 
 function canShareFiles(): boolean {
   try {
-    const probe = new File([''], FILE_NAME, { type: 'image/png' });
+    const probe = new File([''], 'qrcode.png', { type: 'image/png' });
     return typeof navigator.share === 'function' && !!navigator.canShare?.({ files: [probe] });
   } catch {
     return false;
   }
+}
+
+// Not on phones: they copy through the share menu, and few of their apps accept a pasted image.
+function canCopyImages(): boolean {
+  return (
+    typeof ClipboardItem !== 'undefined' &&
+    typeof navigator.clipboard?.write === 'function' &&
+    !window.matchMedia('(pointer: coarse)').matches
+  );
 }
 
 // Browsers with fingerprinting protection (e.g. Tor Browser) return random or blank pixels when
@@ -59,20 +82,41 @@ async function renderPng(content: string): Promise<Blob> {
 }
 
 export default function QRCodeGenerator() {
+  const [mode, setMode] = useState<Mode>('text');
   const [text, setText] = useState('');
+  const [network, setNetwork] = useState(EMPTY_NETWORK);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
-  // A failed download/share. Tied to the content it happened for, because it can still arrive
+  // A failed download/copy/share. Tied to the content it happened for, because it can still arrive
   // after the user has started typing something else.
   const [actionError, setActionError] = useState<{ content: string; message: string } | null>(null);
   const [isDense, setIsDense] = useState(false);
   const [inAppBrowser] = useState(() => detectInAppBrowser(navigator.userAgent));
   const [shareSupported] = useState(canShareFiles);
+  const [copySupported] = useState(canCopyImages);
+  const [copied, setCopied] = useState(false);
   const [png, setPng] = useState<{ content: string; blob: Blob } | null>(null);
 
   // Leading/trailing blanks are almost always accidental (e.g. from copy & paste)
   // and stop scanners from recognising a URL.
-  const content = trimInvisible(text);
+  const wifi = checkWifi(network);
+  const wifiContent = 'content' in wifi ? wifi.content : '';
+  const content = mode === 'wifi' ? wifiContent : trimInvisible(text);
+  const wifiError = mode === 'wifi' && 'error' in wifi ? wifi : null;
+  const inputError = wifiError?.error ?? error;
+  const fileName = mode === 'wifi' ? wifiFileName(network.name) : textFileName(content);
+
+  // Messages about the previous content must not come back when it is typed again.
+  useEffect(() => {
+    setActionError(null);
+    setCopied(false);
+  }, [content]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
 
   useEffect(() => {
     if (!content) {
@@ -120,7 +164,7 @@ export default function QRCodeGenerator() {
   }, [content]);
 
   // Render the PNG ahead of time: Safari only allows navigator.share() right after a tap,
-  // so there must be no waiting between the tap and the share/download.
+  // so there must be no waiting between the tap and the share/copy/download.
   useEffect(() => {
     if (!qrImageUrl) {
       setPng(null);
@@ -151,7 +195,7 @@ export default function QRCodeGenerator() {
       const url = URL.createObjectURL(readyPng ?? (await renderPng(content)));
       const a = document.createElement('a');
       a.href = url;
-      a.download = FILE_NAME;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -162,12 +206,25 @@ export default function QRCodeGenerator() {
     }
   };
 
+  const handleCopy = async () => {
+    if (!content || !qrImageUrl) return;
+    setActionError(null);
+    try {
+      // Safari needs write() to be called right away, so pass on a promise instead of waiting.
+      const image = readyPng ?? renderPng(content);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
+      setCopied(true);
+    } catch {
+      setActionError({ content, message: '無法複製圖片，請改用「下載 QR Code」。' });
+    }
+  };
+
   const handleShare = async () => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
       const blob = readyPng ?? (await renderPng(content));
-      const file = new File([blob], FILE_NAME, { type: 'image/png' });
+      const file = new File([blob], fileName, { type: 'image/png' });
       await navigator.share({ files: [file] });
     } catch (e) {
       // Closing the share sheet is not an error, and neither is a second tap while it is
@@ -189,41 +246,54 @@ export default function QRCodeGenerator() {
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
           <p className="text-[#6b6b6b] text-sm mt-2 text-center">
-            輸入網址或文字，立即產生 QR Code。
+            輸入網址、文字或 Wi-Fi，立即產生。
           </p>
         </div>
 
         <div className="space-y-6">
           <div>
-            <label htmlFor="qr-input" className="sr-only">
-              網址或文字
-            </label>
-            <div className="relative">
-              <div className="absolute top-3.5 left-0 pl-4 flex items-center pointer-events-none">
-                <LinkIcon className="h-5 w-5 text-[#9e9e9e]" aria-hidden="true" />
-              </div>
-              {/* iOS Safari zooms the page when focusing a field with text under 16px. */}
-              <textarea
+            <fieldset className="flex gap-1 mb-4 p-1 rounded-[16px] bg-[#f5f5f5]">
+              <legend className="sr-only">QR Code 類型</legend>
+              {MODES.map(({ value, label }) => (
+                <label key={value} className="relative flex-1 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="mode"
+                    value={value}
+                    checked={mode === value}
+                    onChange={() => setMode(value)}
+                    className="peer sr-only"
+                  />
+                  <span className="block py-2 rounded-[12px] text-sm text-center font-medium text-[#6b6b6b] transition-colors hover:text-[#1a1a1a] peer-checked:bg-white peer-checked:text-[#1a1a1a] peer-checked:shadow-sm forced-colors:peer-checked:underline peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a]">
+                    {label}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+
+            {mode === 'text' ? (
+              <ClearableField
                 id="qr-input"
-                rows={3}
+                label="網址或文字"
+                labelHidden
+                multiline
+                icon={<LinkIcon className="h-5 w-5" aria-hidden="true" />}
                 value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  setActionError(null);
-                }}
+                onChange={setText}
                 placeholder="輸入網址或文字，例如 https://example.com"
-                autoCapitalize="off"
-                autoCorrect="off"
-                autoComplete="off"
-                spellCheck={false}
-                aria-describedby="qr-status"
-                aria-invalid={!!error}
-                className="block w-full resize-y pl-11 pr-4 py-3.5 border border-[#8c8c8c] rounded-[16px] text-base pointer-fine:text-sm leading-5 focus:outline-hidden focus:ring-2 focus:ring-[#1a1a1a] focus:border-transparent transition-all placeholder:text-[#737373]"
+                invalid={!!inputError}
               />
-            </div>
+            ) : (
+              <WifiFields
+                network={network}
+                onChange={setNetwork}
+                invalidField={wifiError?.field ?? null}
+              />
+            )}
             <div id="qr-status" role="status" aria-live="polite">
               {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
-              {error && <p className="mt-3 text-red-600 text-sm text-center">{error}</p>}
+              {copied && <p className="sr-only">已複製圖片。</p>}
+              {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
               {isDense && (
                 <p className="mt-3 text-amber-700 text-sm text-center">
                   內容較長，QR Code 會很密集、比較難掃描。建議縮短內容（例如改用短網址），列印時也請印大一點。
@@ -238,6 +308,18 @@ export default function QRCodeGenerator() {
                 {/* No rounded corners: they cut into the corner marks of dense codes. */}
                 <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] h-auto aspect-square" />
               </div>
+
+              {mode === 'wifi' && (
+                <p className="text-[#6b6b6b] text-sm text-center">
+                  用手機相機掃描就能連上 Wi-Fi。
+                  {!network.open && (
+                    <>
+                      <br />
+                      拿到這張圖的人也看得到密碼。
+                    </>
+                  )}
+                </p>
+              )}
 
               {inAppBrowser && (
                 <div className="w-full flex gap-2 rounded-[12px] bg-[#f5f5f5] p-3 text-sm text-[#333333]">
@@ -269,16 +351,24 @@ export default function QRCodeGenerator() {
                   <Download className="w-4 h-4" aria-hidden="true" />
                   <span>下載 QR Code</span>
                 </button>
-                {shareSupported && (
-                  <button
-                    type="button"
-                    onClick={handleShare}
-                    className="w-full flex items-center justify-center space-x-2 border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#1a1a1a] py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
-                  >
-                    <Share2 className="w-4 h-4" aria-hidden="true" />
-                    <span>分享或儲存圖片</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap gap-3 empty:hidden">
+                  {copySupported && (
+                    <button type="button" onClick={handleCopy} className={SECONDARY_BUTTON}>
+                      {copied ? (
+                        <Check className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>{copied ? '已複製' : '複製圖片'}</span>
+                    </button>
+                  )}
+                  {shareSupported && (
+                    <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
+                      <Share2 className="w-4 h-4" aria-hidden="true" />
+                      <span>分享或儲存圖片</span>
+                    </button>
+                  )}
+                </div>
                 {actionError?.content === content && (
                   <p role="alert" className="text-red-600 text-sm text-center">
                     {actionError.message}
@@ -287,12 +377,14 @@ export default function QRCodeGenerator() {
               </div>
             </div>
           ) : (
-            !error && (
+            !inputError && (
               <div className="flex flex-col items-center justify-center space-y-4 py-8 border-2 border-dashed border-[#e5e5e5] rounded-[16px] bg-[#fafafa]">
                 <div className="text-[#9e9e9e]">
                   <QrCode className="w-12 h-12 opacity-20" aria-hidden="true" />
                 </div>
-                <p className="text-[#6b6b6b] text-sm font-medium">QR Code 會顯示在這裡</p>
+                <p className="text-[#6b6b6b] text-sm font-medium">
+                  {mode === 'wifi' && 'hint' in wifi ? wifi.hint : 'QR Code 會顯示在這裡'}
+                </p>
               </div>
             )
           )}
