@@ -11,15 +11,16 @@ function decode(buffer: Buffer): string | null {
 
 const input = (page: Page) => page.getByRole('textbox', { name: '網址或文字' });
 const qrImage = (page: Page) => page.getByRole('img', { name: '產生的 QR Code' });
-const downloadButton = (page: Page) => page.getByRole('button', { name: /下載/ });
+const downloadButton = (page: Page) => page.getByRole('button', { name: /PNG/ });
+const svgButton = (page: Page) => page.getByRole('button', { name: /SVG/ });
 const copyButton = (page: Page) => page.getByRole('button', { name: '複製圖片' });
 const wifiMode = (page: Page) => page.getByText('Wi-Fi', { exact: true });
 const wifiName = (page: Page) => page.getByRole('textbox', { name: '網路名稱' });
 const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' });
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
 
-async function download(page: Page) {
-  const [file] = await Promise.all([page.waitForEvent('download'), downloadButton(page).click()]);
+async function download(page: Page, button = downloadButton(page)) {
+  const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
   return { name: file.suggestedFilename(), data: await readFile(await file.path()) };
 }
 
@@ -312,4 +313,58 @@ test.describe('on a phone', () => {
     // iOS zooms the page when focusing a field with smaller text.
     for (const field of [wifiName(page), wifiPassword(page)]) await expect(field).toHaveCSS('font-size', '16px');
   });
+});
+
+test('the SVG file shows the same content at any size', async ({ page, context }) => {
+  await page.goto('');
+  await input(page).fill('https://example.com/繁體中文');
+  const file = await download(page, svgButton(page));
+  expect(file.name).toBe('qrcode-example.com.svg');
+
+  const viewer = await context.newPage();
+  // A dark page, to make sure the file brings its own white background.
+  await viewer.setContent(`<body style="margin:0;background:#222">${file.data.toString()}`);
+  for (const size of [150, 1024]) {
+    await viewer.setViewportSize({ width: size, height: size });
+    await viewer.evaluate((width) => {
+      const svg = document.querySelector('svg')!;
+      svg.setAttribute('width', `${width}`);
+      svg.setAttribute('height', `${width}`);
+    }, size);
+    expect(decode(await viewer.screenshot())).toBe('https://example.com/繁體中文');
+  }
+
+  await page.getByText('Wi-Fi', { exact: true }).click();
+  await wifiName(page).fill('Home');
+  await wifiPassword(page).fill('password');
+  expect((await download(page, svgButton(page))).name).toBe('qrcode-wifi-Home.svg');
+});
+
+test('tracking parameters are only removed on request, and can be restored', async ({ page }) => {
+  const original = 'https://example.com/a?id=5&utm_source=poster&fbclid=abc#top';
+  await page.goto('');
+  await input(page).fill('https://example.com/a?id=5');
+  await expect(page.getByText(/追蹤碼/)).toHaveCount(0);
+
+  await input(page).fill(original);
+  await expect(page.getByText(/utm_source、fbclid/)).toBeVisible();
+  await expect(page.getByText(/統計成效/)).toBeVisible();
+  expect(decode((await download(page)).data)).toBe(original);
+
+  await page.getByRole('button', { name: '去除追蹤碼' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(input(page)).toHaveValue('https://example.com/a?id=5#top');
+  expect(decode((await download(page)).data)).toBe('https://example.com/a?id=5#top');
+  await expect(page.getByRole('status')).toContainText('已去除追蹤碼。');
+
+  const undo = page.getByRole('button', { name: '復原' });
+  await undo.click();
+  await expect(input(page)).toHaveValue(original);
+  await expect(page.getByRole('button', { name: '去除追蹤碼' })).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(undo).toBeFocused();
+  await input(page).fill('something else');
+  await expect(undo).toHaveCount(0);
+  await expect(page.getByText(/追蹤碼/)).toHaveCount(0);
 });
