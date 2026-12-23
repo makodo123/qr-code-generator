@@ -9,9 +9,13 @@ function decode(buffer: Buffer): string | null {
   return code && Buffer.from(code.binaryData).toString('utf8');
 }
 
-const input = (page: Page) => page.getByLabel('網址或文字');
+const input = (page: Page) => page.getByRole('textbox', { name: '網址或文字' });
 const qrImage = (page: Page) => page.getByRole('img', { name: '產生的 QR Code' });
 const downloadButton = (page: Page) => page.getByRole('button', { name: /下載/ });
+const copyButton = (page: Page) => page.getByRole('button', { name: '複製圖片' });
+const wifiMode = (page: Page) => page.getByText('Wi-Fi', { exact: true });
+const wifiName = (page: Page) => page.getByRole('textbox', { name: '網路名稱' });
+const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' });
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
 
 async function download(page: Page) {
@@ -42,11 +46,14 @@ test('typing shows a code, and the download decodes to the same content', async 
   await expect(page.getByText('QR Code 會顯示在這裡')).toBeVisible();
   await expect(downloadButton(page)).toHaveCount(0);
 
-  for (const content of ['https://example.com/a?b=1', '繁體中文\n第二行 🎉']) {
+  for (const [content, name] of [
+    ['https://example.com/a?b=1', 'qrcode-example.com.png'],
+    ['繁體中文\n第二行 🎉', 'qrcode-繁體中文.png'],
+  ]) {
     await input(page).fill(` ${content}\u200B`);
     await expect(qrImage(page)).toBeVisible();
     const file = await download(page);
-    expect(file.name).toBe('qrcode.png');
+    expect(file.name).toBe(name);
     expect(PNG.sync.read(file.data).width).toBe(1024);
     expect(decode(file.data)).toBe(content);
   }
@@ -175,12 +182,134 @@ test('keyboard only, with a focus outline in high-contrast mode', async ({ page 
   await page.emulateMedia({ forcedColors: 'active' });
   await page.goto('');
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('radio', { name: '網址或文字' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(input(page)).toBeFocused();
   await expect(input(page)).not.toHaveCSS('outline-style', 'none');
   await page.keyboard.type('keyboard');
   await expect(qrImage(page)).toBeVisible();
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: '清除網址或文字' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(downloadButton(page)).toBeFocused();
   await expect(downloadButton(page)).not.toHaveCSS('outline-style', 'none');
   await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+});
+
+test('Wi-Fi: guides through the fields and makes a code to join the network', async ({ page }) => {
+  await page.goto('');
+  await wifiMode(page).click();
+  await expect(page.getByText('請輸入網路名稱')).toBeVisible();
+  await wifiName(page).fill('小明;咖啡館');
+  await expect(page.getByText('請輸入密碼')).toBeVisible();
+  await wifiPassword(page).fill('short');
+  await expect(page.getByText('密碼至少要 8 個字元')).toBeVisible();
+  await expect(downloadButton(page)).toHaveCount(0);
+  await wifiPassword(page).fill('coffee2026');
+  await expect(page.getByText('也看得到密碼')).toBeVisible();
+
+  const file = await download(page);
+  expect(decode(file.data)).toBe('WIFI:T:WPA;S:小明\\;咖啡館;P:coffee2026;;');
+  expect(file.name).toBe('qrcode-wifi-小明;咖啡館.png');
+
+  await page.getByRole('checkbox', { name: /隱藏/ }).check();
+  await page.getByRole('checkbox', { name: /沒有密碼/ }).check();
+  await expect(wifiPassword(page)).toHaveCount(0);
+  await expect(page.getByText('也看得到密碼')).toHaveCount(0);
+  expect(decode((await download(page)).data)).toBe('WIFI:T:nopass;S:小明\\;咖啡館;H:true;;');
+});
+
+test('Wi-Fi: mistakes are explained at the right field', async ({ page }) => {
+  await page.goto('');
+  await wifiMode(page).click();
+  await wifiName(page).fill('Home');
+  await wifiPassword(page).fill('ｐａｓｓｗｏｒｄ');
+  await expect(page.getByRole('status')).toContainText('全形字');
+  await expect(wifiPassword(page)).toHaveAttribute('aria-invalid', 'true');
+  await expect(wifiName(page)).toHaveAttribute('aria-invalid', 'false');
+  await expect(downloadButton(page)).toHaveCount(0);
+  await wifiPassword(page).fill('password');
+  await expect(qrImage(page)).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('已產生 QR Code。');
+});
+
+test('switching the type keeps both inputs and always shows the matching code', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('text-content');
+  await wifiMode(page).click();
+  await expect(qrImage(page)).toHaveCount(0);
+  await wifiName(page).fill('Home');
+  await wifiPassword(page).fill('password');
+  expect(decode((await download(page)).data)).toBe('WIFI:T:WPA;S:Home;P:password;;');
+  await page.getByText('網址或文字', { exact: true }).first().click();
+  await expect(input(page)).toHaveValue('text-content');
+  const file = await download(page);
+  expect(decode(file.data)).toBe('text-content');
+  expect(file.name).toBe('qrcode-text-content.png');
+});
+
+test('the clear button empties the field and returns to it', async ({ page }) => {
+  await page.goto('');
+  await expect(page.getByRole('button', { name: /清除/ })).toHaveCount(0);
+  await input(page).fill('abc');
+  await page.getByRole('button', { name: '清除網址或文字' }).click();
+  await expect(input(page)).toHaveValue('');
+  await expect(input(page)).toBeFocused();
+  await expect(qrImage(page)).toHaveCount(0);
+
+  await wifiMode(page).click();
+  await wifiName(page).fill('Home');
+  await wifiPassword(page).fill('password');
+  await page.getByRole('button', { name: '清除密碼' }).click();
+  await expect(wifiPassword(page)).toBeFocused();
+  await expect(wifiPassword(page)).toHaveValue('');
+  await expect(wifiName(page)).toHaveValue('Home');
+});
+
+test.describe('copying', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+  test('puts the image on the clipboard and says so', async ({ page }) => {
+    await page.goto('');
+    await input(page).fill('copy me');
+    await copyButton(page).click();
+    await expect(page.getByRole('button', { name: '已複製' })).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('已複製圖片。');
+    const base64 = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const bytes = new Uint8Array(await (await item.getType('image/png')).arrayBuffer());
+      return btoa(bytes.reduce((text, byte) => text + String.fromCharCode(byte), ''));
+    });
+    expect(decode(Buffer.from(base64, 'base64'))).toBe('copy me');
+    await expect(copyButton(page)).toBeVisible();
+  });
+
+  test('a refused copy is explained', async ({ page }) => {
+    await page.addInitScript(() => {
+      navigator.clipboard.write = async () => {
+        throw new DOMException('refused', 'NotAllowedError');
+      };
+    });
+    await page.goto('');
+    await input(page).fill('abc');
+    await copyButton(page).click();
+    await expect(page.getByRole('alert')).toContainText('無法複製圖片');
+    await expect(page.getByRole('button', { name: '已複製' })).toHaveCount(0);
+  });
+});
+
+test.describe('on a phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 640 } });
+  test('there is no copy button, and nothing is cut off', async ({ page }) => {
+    await fakeShare(page, null);
+    await page.goto('');
+    await wifiMode(page).click();
+    await wifiName(page).fill('Home');
+    await wifiPassword(page).fill('password');
+    await expect(shareButton(page)).toBeVisible();
+    await expect(copyButton(page)).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    // iOS zooms the page when focusing a field with smaller text.
+    for (const field of [wifiName(page), wifiPassword(page)]) await expect(field).toHaveCSS('font-size', '16px');
+  });
 });

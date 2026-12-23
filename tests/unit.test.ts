@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
+import { textFileName, wifiFileName } from '../src/lib/fileName.ts';
 import {
   MAX_BYTES,
   MAX_CHARS,
@@ -11,6 +12,7 @@ import {
   detectInAppBrowser,
   trimInvisible,
 } from '../src/lib/qr.ts';
+import { checkWifi } from '../src/lib/wifi.ts';
 
 test('trimInvisible removes blanks and invisible characters around the content only', () => {
   const cases: [string, string][] = [
@@ -79,4 +81,62 @@ test('codes made with the app options decode to the same content', async () => {
     const code = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
     assert.equal(code && Buffer.from(code.binaryData).toString('utf8'), content);
   }
+});
+
+const network = { name: 'Home', password: 'password', open: false, hidden: false };
+
+test('checkWifi builds the text phones use to join a network', () => {
+  const cases: [Partial<typeof network>, string][] = [
+    [{}, 'WIFI:T:WPA;S:Home;P:password;;'],
+    [{ hidden: true }, 'WIFI:T:WPA;S:Home;P:password;H:true;;'],
+    [{ open: true }, 'WIFI:T:nopass;S:Home;;'],
+    [{ name: ' 小明咖啡館 ', password: 'coffee2026\n' }, 'WIFI:T:WPA;S:小明咖啡館;P:coffee2026;;'],
+    [{ name: 'a b', password: 'two words' }, 'WIFI:T:WPA;S:a b;P:two words;;'],
+    [
+      { name: 'A;B,C:D"E\\F', password: '\\;,:"$&\'' },
+      'WIFI:T:WPA;S:A\\;B\\,C\\:D\\"E\\\\F;P:\\\\\\;\\,\\:\\"$&\';;',
+    ],
+  ];
+  for (const [change, content] of cases) assert.deepEqual(checkWifi({ ...network, ...change }), { content });
+});
+
+test('checkWifi asks for what is missing', () => {
+  assert.deepEqual(checkWifi({ ...network, name: ' ' }), { hint: '請輸入網路名稱' });
+  assert.deepEqual(checkWifi({ ...network, password: '' }), { hint: '請輸入密碼' });
+  assert.deepEqual(checkWifi({ ...network, password: '1234567' }), { hint: '密碼至少要 8 個字元' });
+});
+
+test('checkWifi rejects what no phone could join, and accepts the exact limits', () => {
+  const outcome = (change: Partial<typeof network>) => {
+    const result = checkWifi({ ...network, ...change });
+    return 'field' in result ? result.field : Object.keys(result)[0];
+  };
+  assert.equal(outcome({ name: 'a'.repeat(32) }), 'content');
+  assert.equal(outcome({ name: 'a'.repeat(33) }), 'name');
+  assert.equal(outcome({ name: '測'.repeat(11) }), 'name');
+  assert.equal(outcome({ password: 'a'.repeat(63) }), 'content');
+  assert.equal(outcome({ password: 'a'.repeat(64) }), 'content', '64 hex digits are a raw key');
+  assert.equal(outcome({ password: 'z'.repeat(64) }), 'password');
+  assert.equal(outcome({ password: 'ｐassword' }), 'password');
+  assert.equal(outcome({ password: '密碼', open: true }), 'content', 'a leftover password is ignored');
+});
+
+test('file names show what the code is for, without leaking secrets', () => {
+  const cases: [string, string][] = [
+    ['https://www.example.com/a?token=secret', 'qrcode-example.com.png'],
+    ['HTTP://user:secret@Example.com:8080/x', 'qrcode-Example.com.png'],
+    ['https://例子.台灣/路徑', 'qrcode-例子.台灣.png'],
+    ['生日快樂！\n第二行', 'qrcode-生日快樂！.png'],
+    ['a/b\\c:d*e?f"g<h>i|j k', 'qrcode-a-b-c-d-e-f-g-h-i-j-k.png'],
+    ['../../etc/passwd', 'qrcode-etc-passwd.png'],
+    ['abc\u202Egnp.exe', 'qrcode-abcgnp.exe.png'],
+    ['👍'.repeat(40), `qrcode-${'👍'.repeat(30)}.png`],
+    ['otpauth://totp/me?secret=ABC', 'qrcode.png'],
+    ['WIFI:T:WPA;S:Home;P:secret;;', 'qrcode.png'],
+    ['...', 'qrcode.png'],
+    ['https://[::1]/', 'qrcode-[.png'],
+  ];
+  for (const [content, expected] of cases) assert.equal(textFileName(content), expected, content);
+  assert.equal(wifiFileName('小明 咖啡館'), 'qrcode-wifi-小明-咖啡館.png');
+  assert.equal(wifiFileName('///'), 'qrcode-wifi.png');
 });

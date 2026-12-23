@@ -10,6 +10,8 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4173/qr-code-generator/',
     // GitHub's runners come with Chrome, so CI does not need to download a browser.
     channel: process.env.CI ? 'chrome' : undefined,
+    // On Linux without a UTF-8 locale, Chromium cannot save files with Chinese names.
+    launchOptions: { env: { ...process.env, LC_ALL: 'C.UTF-8' } },
   },
   webServer: {
     command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
