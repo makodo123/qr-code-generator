@@ -54,8 +54,18 @@ function outlinePath(size: number, isDark: (x: number, y: number) => boolean): s
   }
 }
 
-/** The code as a vector image, for printing at any size. */
-export function createSvg(content: string, style = DEFAULT_STYLE): string {
+// Pure black unless a colour was chosen, because it prints best.
+export const svgColor = (dark: string) => (dark === DEFAULT_STYLE.dark ? '#000000' : dark);
+
+/**
+ * The code as a vector image, for printing at any size. The caption comes as a picture as wide as
+ * the code, because real text would need the same fonts on the computer that opens the file.
+ */
+export function createSvg(
+  content: string,
+  style = DEFAULT_STYLE,
+  caption: { dataUrl: string; width: number; height: number } | null = null,
+): string {
   const { modules } = QRCode.create(content, qrOptions(content, style));
   const { size } = modules;
   // Leave out the modules behind the logo. Covering them would leave hairlines at the edges.
@@ -66,21 +76,23 @@ export function createSvg(content: string, style = DEFAULT_STYLE): string {
   const isDark = (x: number, y: number) =>
     x >= 0 && y >= 0 && x < size && y < size && !!modules.get(y, x) && !isHidden(x, y);
   const full = size + 2 * MARGIN;
-  // Pure black unless a colour was chosen, because it prints best.
-  const dark = style.dark === DEFAULT_STYLE.dark ? '#000000' : style.dark;
+  const captionHeight = caption ? (full * caption.height) / caption.width : 0;
+  const height = full + captionHeight;
 
   let logo = '';
   if (style.logo) {
-    const { width, height } = fitLogo(area, style.logo);
+    const image = fitLogo(area, style.logo);
     // "xlink:href" instead of "href", which older design programs do not know.
     logo =
-      `<image x="${(full - width) / 2}" y="${(full - height) / 2}" width="${width}" height="${height}"` +
+      `<image x="${(full - image.width) / 2}" y="${(full - image.height) / 2}" width="${image.width}" height="${image.height}"` +
       ` xlink:href="${style.logo.dataUrl}"/>`;
   }
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 ${full} ${full}">` +
-    `<path fill="${style.light}" d="M0 0H${full}V${full}H0z"/>` +
-    `<path fill="${dark}" fill-rule="evenodd" d="${outlinePath(size, isDark)}"/>${logo}</svg>\n`
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="${(1024 * height) / full}" viewBox="0 0 ${full} ${height}">` +
+    `<path fill="${style.light}" d="M0 0H${full}V${height}H0z"/>` +
+    `<path fill="${svgColor(style.dark)}" fill-rule="evenodd" d="${outlinePath(size, isDark)}"/>${logo}` +
+    (caption ? `<image x="0" y="${full}" width="${full}" height="${captionHeight}" xlink:href="${caption.dataUrl}"/>` : '') +
+    '</svg>\n'
   );
 }

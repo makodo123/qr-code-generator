@@ -21,8 +21,8 @@ const wifiName = (page: Page) => page.getByRole('textbox', { name: '網路名稱
 const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' });
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
 
-const styleSummary = (page: Page) => page.getByText('自訂顏色和 Logo');
-const logoInput = (page: Page) => page.getByLabel(/Logo/).and(page.locator('input'));
+const styleSummary = (page: Page) => page.getByText('自訂顏色、Logo 和文字');
+const logoInput = (page: Page) => page.getByLabel(/(選擇|更換) Logo/);
 
 function pngFile(width: number, height: number, color: [number, number, number]) {
   const png = new PNG({ width, height });
@@ -541,4 +541,124 @@ test('logo: an SVG file cannot run scripts or load anything', async ({ page, bas
   expect((await download(page, svgButton(page))).data.toString()).not.toMatch(/script|leak|onload/);
   expect(await page.evaluate(() => 'injected' in window)).toBe(false);
   expect(urls.filter((url) => !/^(data|blob):/.test(url) && !url.startsWith(baseURL!))).toEqual([]);
+});
+
+const caption = (page: Page) => page.getByRole('textbox', { name: 'QR Code 下方的文字' });
+
+test('caption: is part of every file and stays clear of the code', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('https://example.com/menu');
+  const before = PNG.sync.read((await download(page)).data);
+  await styleSummary(page).click();
+  await caption(page).fill('掃我看菜單');
+  const file = (await download(page)).data;
+  expect(decode(file)).toBe('https://example.com/menu');
+  const after = PNG.sync.read(file);
+  expect(after.width).toBe(1024);
+  expect(after.height).toBeGreaterThan(1100);
+  // The code itself is unchanged, and followed by a blank strip before the text.
+  const size = 1024 * 1024 * 4;
+  expect(after.data.subarray(0, size).equals(before.data.subarray(0, size))).toBe(true);
+  const rowHasInk = (y: number) => after.data.subarray(y * 4096, (y + 1) * 4096).some((value) => value < 200);
+  const firstInk = Array.from({ length: after.height - 1024 }, (_, i) => 1024 + i).findIndex(rowHasInk);
+  expect(firstInk).toBeGreaterThan(40);
+
+  const svg = (await download(page, svgButton(page))).data.toString();
+  expect(svg.match(/<image /g)).toHaveLength(1);
+
+  // Long text shrinks instead of being cut off.
+  await caption(page).fill('很'.repeat(30));
+  const long = PNG.sync.read((await download(page)).data);
+  const columnHasInk = (x: number) =>
+    Array.from({ length: long.height - 1024 }, (_, i) => long.data[((1024 + i) * 1024 + x) * 4]).some((v) => v < 200);
+  expect([10, 30, 994, 1014].some(columnHasInk)).toBe(false);
+  expect([80, 512, 944].map((x) => Array.from({ length: 30 }, (_, i) => x + i).some(columnHasInk))).toEqual([true, true, true]);
+
+  await caption(page).fill('   ');
+  expect(PNG.sync.read((await download(page)).data).height).toBe(1024);
+});
+
+test('printing: one or four codes on a single page, without the rest of the site', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.documentElement.setAttribute('data-printed', '');
+  });
+  await page.goto('');
+  await input(page).fill('print me');
+  await styleSummary(page).click();
+  await caption(page).fill('掃我');
+  for (const [name, copies] of [['列印，整頁一個', 1], ['列印，一頁四個', 4]] as const) {
+    await page.getByRole('button', { name }).click();
+    await expect(page.locator('html[data-printed]')).toBeAttached();
+    await page.evaluate(() => document.documentElement.removeAttribute('data-printed'));
+    await expect(page.locator('#print-sheet')).toBeHidden();
+    await expect(page.locator('main')).toBeVisible();
+
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('main')).toBeHidden();
+    const images = page.locator('#print-sheet img');
+    await expect(images).toHaveCount(copies);
+    for (const image of await images.all()) expect(decode(await image.screenshot())).toBe('print me');
+    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
+    expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
+    await page.emulateMedia({ media: 'screen' });
+  }
+  // The sheet would be out of date now.
+  await input(page).fill('something else');
+  await expect(page.locator('#print-sheet')).toHaveCount(0);
+});
+
+test('remembering the style: only on request, without the content, and can be undone', async ({ page }) => {
+  const stored = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
+  const remember = page.getByRole('checkbox', { name: /記住/ });
+  await page.goto('');
+  await input(page).fill('secret-content');
+  await styleSummary(page).click();
+  await page.getByLabel('圖案顏色').fill('#1e3a8a');
+  await logoInput(page).setInputFiles(pngFile(60, 40, [220, 38, 38]));
+  await caption(page).fill('secret-caption');
+  await expect(page.getByRole('img', { name: '目前的 Logo' })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await stored()).toBe('{}');
+
+  await remember.check();
+  await expect.poll(stored).toContain('#1e3a8a');
+  expect(await stored()).not.toContain('secret');
+
+  await page.reload();
+  await input(page).fill('second visit');
+  await styleSummary(page).click();
+  await expect(remember).toBeChecked();
+  await expect(caption(page)).toHaveValue('');
+  await expect(page.getByRole('img', { name: '目前的 Logo' })).toBeVisible();
+  const file = (await download(page)).data;
+  expect(decode(file)).toBe('second visit');
+  expect(pixel(file, 0.1, 0.1)).toEqual([0x1e, 0x3a, 0x8a]);
+  expect(pixel(file, 0.5, 0.5)).toEqual([220, 38, 38]);
+  // Still there after loading and saving again.
+  await page.waitForTimeout(500);
+  expect(await stored()).toContain('data:image/png');
+
+  await remember.uncheck();
+  expect(await stored()).toBe('{}');
+  await page.reload();
+  await input(page).fill('third visit');
+  expect(pixel((await download(page)).data, 0.1, 0.1)).toEqual([0x1a, 0x1a, 0x1a]);
+});
+
+test('remembering the style: problems with the storage are explained and break nothing', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('denied', 'SecurityError');
+      },
+    });
+  });
+  await page.goto('');
+  await input(page).fill('abc');
+  await styleSummary(page).click();
+  const remember = page.getByRole('checkbox', { name: /記住/ });
+  await remember.click();
+  await expect(page.getByRole('alert')).toContainText('無法記住');
+  await expect(remember).not.toBeChecked();
+  expect(decode((await download(page)).data)).toBe('abc');
 });

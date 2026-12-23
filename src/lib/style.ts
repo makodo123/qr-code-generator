@@ -12,9 +12,11 @@ export interface CodeStyle {
   dark: string;
   light: string;
   logo: Logo | null;
+  /** Text below the code, may be empty. */
+  caption: string;
 }
 
-export const DEFAULT_STYLE: CodeStyle = { dark: '#1a1a1a', light: '#ffffff', logo: null };
+export const DEFAULT_STYLE: CodeStyle = { dark: '#1a1a1a', light: '#ffffff', logo: null, caption: '' };
 
 // Below this contrast ratio, scanners start to fail in poor light.
 const MIN_CONTRAST = 3;

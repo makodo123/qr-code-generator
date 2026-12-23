@@ -14,6 +14,7 @@ interface ClearableFieldProps {
   autoComplete?: string;
   /** Which keyboard phones show. */
   inputMode?: 'tel' | 'email' | 'url';
+  maxLength?: number;
   invalid: boolean;
 }
 
@@ -28,6 +29,7 @@ export default function ClearableField({
   multiline = false,
   autoComplete = 'off',
   inputMode,
+  maxLength,
   invalid,
 }: ClearableFieldProps) {
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
@@ -41,11 +43,12 @@ export default function ClearableField({
     autoCorrect: 'off',
     autoComplete,
     inputMode,
+    maxLength,
     spellCheck: false,
     'aria-describedby': 'qr-status',
     'aria-invalid': invalid,
     // iOS Safari zooms the page when focusing a field with text under 16px.
-    className: `block w-full pl-11 ${value ? 'pr-12' : 'pr-4'} py-3.5 border border-[#8c8c8c] rounded-[16px] text-base pointer-fine:text-sm leading-5 focus:outline-hidden focus:ring-2 focus:ring-[#1a1a1a] focus:border-transparent transition-shadow placeholder:text-[#737373]`,
+    className: `block w-full pl-11 ${value ? 'pr-12' : 'pr-4'} py-3.5 bg-white border border-[#8c8c8c] rounded-[16px] text-base pointer-fine:text-sm leading-5 focus:outline-hidden focus:ring-2 focus:ring-[#1a1a1a] focus:border-transparent transition-shadow placeholder:text-[#737373]`,
   };
 
   return (

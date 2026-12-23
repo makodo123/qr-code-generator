@@ -1,15 +1,27 @@
 import { useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Type } from 'lucide-react';
 import { LOGO_TYPES, loadLogo } from '../lib/loadLogo.ts';
 import { DEFAULT_STYLE, type CodeStyle } from '../lib/style.ts';
+import ClearableField from './ClearableField.tsx';
 import { TEXT_BUTTON } from './TrackingNotice.tsx';
 
 interface StyleFieldsProps {
   style: CodeStyle;
   onChange: (update: (style: CodeStyle) => CodeStyle) => void;
+  captionExample: string;
+  remember: boolean;
+  onRememberChange: (remember: boolean) => void;
+  rememberFailed: boolean;
 }
 
-export default function StyleFields({ style, onChange }: StyleFieldsProps) {
+export default function StyleFields({
+  style,
+  onChange,
+  captionExample,
+  remember,
+  onRememberChange,
+  rememberFailed,
+}: StyleFieldsProps) {
   const [logoError, setLogoError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   // Loading takes a moment; ignore the result if another choice was made in the meantime.
@@ -53,7 +65,7 @@ export default function StyleFields({ style, onChange }: StyleFieldsProps) {
     <details className="group mt-4 text-sm">
       <summary className="flex items-center gap-1 py-1 w-fit font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]">
         <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" aria-hidden="true" />
-        自訂顏色和 Logo
+        自訂顏色、Logo 和文字
       </summary>
       <div className="mt-2 space-y-3 rounded-[12px] bg-[#f5f5f5] p-3 text-[#333333]">
         <div className="flex flex-wrap gap-x-6 gap-y-1">
@@ -99,6 +111,30 @@ export default function StyleFields({ style, onChange }: StyleFieldsProps) {
         {logoError && (
           <p role="alert" className="text-red-600">
             {logoError}
+          </p>
+        )}
+        <ClearableField
+          id="caption"
+          label="QR Code 下方的文字"
+          icon={<Type className="h-5 w-5" aria-hidden="true" />}
+          value={style.caption}
+          onChange={(caption) => onChange((current) => ({ ...current, caption }))}
+          placeholder={captionExample}
+          maxLength={30}
+          invalid={false}
+        />
+        <label className="flex items-center gap-2 py-1 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={remember}
+            onChange={(e) => onRememberChange(e.target.checked)}
+            className="w-4 h-4 shrink-0 accent-[#1a1a1a]"
+          />
+          在這台裝置記住顏色和 Logo
+        </label>
+        {rememberFailed && (
+          <p role="alert" className="text-red-600">
+            無法記住。可能是瀏覽器不允許儲存資料，或 Logo 太大。
           </p>
         )}
         <p className="text-[#6b6b6b]">圖片只在你的瀏覽器中處理，不會上傳。</p>

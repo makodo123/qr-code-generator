@@ -3,3 +3,8 @@
 @theme {
   --font-sans: "Inter Variable", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", ui-sans-serif, system-ui, sans-serif;
 }
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
