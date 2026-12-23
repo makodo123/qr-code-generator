@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
-import { textFileName, wifiFileName } from '../src/lib/fileName.ts';
+import { checkContact } from '../src/lib/contact.ts';
+import { contactFileName, textFileName, wifiFileName } from '../src/lib/fileName.ts';
 import {
   MAX_BYTES,
   MAX_CHARS,
@@ -219,4 +220,60 @@ test('findTracking stays fast on huge input', () => {
   findTracking('https://' + '@'.repeat(2_000_000));
   findTracking('h'.repeat(3_000_000));
   assert.ok(performance.now() - start < 1500);
+});
+
+const contact = {
+  name: '王小明', mobile: '0912-345-678', email: '', company: '', title: '', workPhone: '', website: '', address: '',
+};
+
+test('checkContact builds a vCard with only the fields that are filled in', () => {
+  assert.deepEqual(checkContact(contact), {
+    content: 'BEGIN:VCARD\nVERSION:3.0\nN:王小明;;;;\nFN:王小明\nTEL;TYPE=CELL:0912-345-678\nEND:VCARD',
+  });
+  assert.deepEqual(
+    checkContact({
+      name: ' Wang, Ming ', mobile: '０９１２ ３４５\u202C', email: 'ming＠example.com', company: 'A;B\\C',
+      title: '店長', workPhone: '02-1234-5678 #12', website: 'example.com/a?b=1,2', address: '台北市\n信義區, 1 號',
+    }),
+    {
+      content: [
+        'BEGIN:VCARD', 'VERSION:3.0', 'N:Wang\\, Ming;;;;', 'FN:Wang\\, Ming', 'ORG:A\\;B\\\\C', 'TITLE:店長',
+        'TEL;TYPE=CELL:0912 345', 'TEL;TYPE=WORK:02-1234-5678 #12', 'EMAIL:ming@example.com',
+        'URL:https://example.com/a?b=1,2', 'ADR;TYPE=WORK:;;台北市 信義區\\, 1 號;;;;', 'END:VCARD',
+      ].join('\n'),
+    },
+  );
+});
+
+test('checkContact cannot be tricked into adding extra lines', () => {
+  const result = checkContact({ ...contact, name: 'A\nTEL:999', website: 'a.com\nNOTE:x' });
+  assert.ok('hint' in result, 'an address with a blank is not a website');
+  const named = checkContact({ ...contact, name: 'A\r\nTEL:999' });
+  assert.ok('content' in named && !/^TEL:999/m.test(named.content));
+});
+
+test('checkContact asks for what is missing or unfinished', () => {
+  const hint = (change: Partial<typeof contact>) => {
+    const result = checkContact({ ...contact, ...change });
+    return 'hint' in result ? result.hint : null;
+  };
+  assert.equal(hint({ name: ' ' }), '請輸入姓名');
+  assert.equal(hint({ mobile: '' }), '請再輸入電話、Email 或其他資料');
+  assert.equal(hint({ mobile: '09' }), '手機號碼不完整');
+  assert.equal(hint({ workPhone: '分機' }), '公司電話號碼不完整');
+  for (const email of ['a', 'a@', 'a@b', 'a@b.', 'a b@c.d', '@b.c']) assert.match(hint({ email })!, /^Email 不完整/, email);
+  for (const email of ['a@b.c', 'first.last+tag@mail.example.com.tw']) assert.equal(hint({ email }), null, email);
+  for (const website of ['a', 'https://', 'http://a', 'a.', 'a b.com']) assert.match(hint({ website })!, /^網站不完整/, website);
+  for (const website of ['a.tw', 'http://a.com:8080/x', '例子.台灣', 'https://a.com?x']) assert.equal(hint({ website }), null, website);
+  assert.equal(contactFileName('王 小明'), 'qrcode-名片-王-小明');
+});
+
+test('checkContact stays fast on huge input', () => {
+  const start = performance.now();
+  for (const text of ['a'.repeat(1_000_000), 'a.'.repeat(500_000), '@'.repeat(1_000_000), ' '.repeat(1_000_000) + 'a']) {
+    checkContact({ ...contact, name: text, mobile: text, email: text, website: text });
+    checkContact({ ...contact, email: `${text}@${text}` });
+    checkContact({ ...contact, website: text });
+  }
+  assert.ok(performance.now() - start < 3000);
 });

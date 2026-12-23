@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
-import { textFileName, wifiFileName } from '../lib/fileName.ts';
+import { checkContact, type Contact } from '../lib/contact.ts';
+import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
 import { QR_OPTIONS, checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
 import { createSvg } from '../lib/svg.ts';
 import { findTracking } from '../lib/tracking.ts';
 import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
 import ClearableField from './ClearableField.tsx';
+import ContactFields from './ContactFields.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import WifiFields from './WifiFields.tsx';
 
@@ -18,6 +20,7 @@ const DOWNLOAD_SIZE = 1024;
 const MODES = [
   { value: 'text', label: '網址或文字' },
   { value: 'wifi', label: 'Wi-Fi' },
+  { value: 'contact', label: '電子名片' },
 ] as const;
 type Mode = (typeof MODES)[number]['value'];
 
@@ -25,6 +28,16 @@ const SECONDARY_BUTTON =
   'flex-1 flex items-center justify-center space-x-2 border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#1a1a1a] py-3.5 px-3 rounded-[16px] transition-colors font-medium text-sm whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]';
 
 const EMPTY_NETWORK: WifiNetwork = { name: '', password: '', open: false, hidden: false };
+const EMPTY_CONTACT: Contact = {
+  name: '',
+  mobile: '',
+  email: '',
+  company: '',
+  title: '',
+  workPhone: '',
+  website: '',
+  address: '',
+};
 
 // LINE opens a page in the phone's default browser when this parameter is set.
 function externalBrowserUrl(): string {
@@ -102,6 +115,7 @@ export default function QRCodeGenerator() {
   // The text before its tracking parameters were removed, until it is edited again.
   const [textWithTracking, setTextWithTracking] = useState<string | null>(null);
   const [network, setNetwork] = useState(EMPTY_NETWORK);
+  const [contact, setContact] = useState(EMPTY_CONTACT);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
   // A failed download/copy/share. Tied to the content it happened for, because it can still arrive
@@ -114,16 +128,24 @@ export default function QRCodeGenerator() {
   const [copied, setCopied] = useState(false);
   const [png, setPng] = useState<{ content: string; blob: Blob } | null>(null);
 
-  // Leading/trailing blanks are almost always accidental (e.g. from copy & paste)
-  // and stop scanners from recognising a URL.
-  const wifi = checkWifi(network);
-  const wifiContent = 'content' in wifi ? wifi.content : '';
-  const content = mode === 'wifi' ? wifiContent : trimInvisible(text);
+  // What the fields of the chosen type add up to: content, or what is missing or wrong.
+  const entered =
+    mode === 'wifi'
+      ? checkWifi(network)
+      : mode === 'contact'
+        ? checkContact(contact)
+        : // Leading/trailing blanks are almost always accidental (e.g. from copy & paste)
+          // and stop scanners from recognising a URL.
+          { content: trimInvisible(text) };
+  const content = 'content' in entered ? entered.content : '';
   const tracking = mode === 'text' ? findTracking(content) : null;
   const trackingRemoved = mode === 'text' && textWithTracking !== null;
-  const wifiError = mode === 'wifi' && 'error' in wifi ? wifi : null;
-  const inputError = wifiError?.error ?? error;
-  const fileName = () => (mode === 'wifi' ? wifiFileName(network.name) : textFileName(content));
+  const inputError = 'error' in entered ? entered.error : error;
+  const fileName = () => {
+    if (mode === 'wifi') return wifiFileName(network.name);
+    if (mode === 'contact') return contactFileName(contact.name);
+    return textFileName(content);
+  };
 
   // Messages about the previous content must not come back when it is typed again.
   useEffect(() => {
@@ -267,7 +289,7 @@ export default function QRCodeGenerator() {
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
           <p className="text-[#6b6b6b] text-sm mt-2 text-center">
-            輸入網址、文字或 Wi-Fi，立即產生。
+            網址、文字、Wi-Fi 或電子名片，立即產生。
           </p>
         </div>
 
@@ -307,12 +329,14 @@ export default function QRCodeGenerator() {
                 placeholder="輸入網址或文字，例如 https://example.com"
                 invalid={!!inputError}
               />
-            ) : (
+            ) : mode === 'wifi' ? (
               <WifiFields
                 network={network}
                 onChange={setNetwork}
-                invalidField={wifiError?.field ?? null}
+                invalidField={'field' in entered ? entered.field : null}
               />
+            ) : (
+              <ContactFields contact={contact} onChange={setContact} />
             )}
             <div id="qr-status" role="status" aria-live="polite">
               {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
@@ -357,6 +381,10 @@ export default function QRCodeGenerator() {
                     </>
                   )}
                 </p>
+              )}
+
+              {mode === 'contact' && (
+                <p className="text-[#6b6b6b] text-sm text-center">用手機相機掃描就能加入聯絡人。</p>
               )}
 
               {inAppBrowser && (
@@ -426,8 +454,8 @@ export default function QRCodeGenerator() {
                 <div className="text-[#9e9e9e]">
                   <QrCode className="w-12 h-12 opacity-20" aria-hidden="true" />
                 </div>
-                <p className="text-[#6b6b6b] text-sm font-medium">
-                  {mode === 'wifi' && 'hint' in wifi ? wifi.hint : 'QR Code 會顯示在這裡'}
+                <p aria-live="polite" className="px-4 text-[#6b6b6b] text-sm text-center font-medium">
+                  {'hint' in entered ? entered.hint : 'QR Code 會顯示在這裡'}
                 </p>
               </div>
             )

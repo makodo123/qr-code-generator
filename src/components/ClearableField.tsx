@@ -11,6 +11,9 @@ interface ClearableFieldProps {
   onChange: (value: string) => void;
   placeholder: string;
   multiline?: boolean;
+  autoComplete?: string;
+  /** Which keyboard phones show. */
+  inputMode?: 'tel' | 'email' | 'url';
   invalid: boolean;
 }
 
@@ -23,6 +26,8 @@ export default function ClearableField({
   onChange,
   placeholder,
   multiline = false,
+  autoComplete = 'off',
+  inputMode,
   invalid,
 }: ClearableFieldProps) {
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
@@ -34,7 +39,8 @@ export default function ClearableField({
     onChange: (e: { target: { value: string } }) => onChange(e.target.value),
     autoCapitalize: 'off',
     autoCorrect: 'off',
-    autoComplete: 'off',
+    autoComplete,
+    inputMode,
     spellCheck: false,
     'aria-describedby': 'qr-status',
     'aria-invalid': invalid,
