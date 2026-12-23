@@ -1,16 +1,20 @@
 import QRCode from 'qrcode';
+import { DEFAULT_STYLE, type CodeStyle } from './style.ts';
 
-export const QR_OPTIONS = {
-  errorCorrectionLevel: 'M',
-  margin: 2,
-  color: {
-    dark: '#1a1a1a',
-    light: '#ffffff',
-  },
-} as const;
+/** A logo hides part of the code, which takes the highest error correction level to repair. */
+export function qrOptions({ dark, light, logo }: CodeStyle) {
+  return {
+    errorCorrectionLevel: logo ? 'H' : 'M',
+    margin: 2,
+    color: { dark, light },
+  } as const;
+}
 
-// Byte-mode capacity of the largest QR code (version 40) at error correction level M.
+export const QR_OPTIONS = qrOptions(DEFAULT_STYLE);
+
+// Byte-mode capacity of the largest QR code (version 40) at error correction levels M and H.
 export const MAX_BYTES = 2331;
+export const MAX_BYTES_WITH_LOGO = 1273;
 // Digits are packed tighter than bytes, so this is the most characters any content can have.
 // Longer input is rejected without encoding it, which would freeze the page for seconds.
 export const MAX_CHARS = 5596;
@@ -34,12 +38,20 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length;
 const formatNumber = (value: number) => value.toLocaleString('zh-TW');
 
 /** Checks whether the content fits in a QR code, and whether that code would be hard to scan. */
-export function checkContent(content: string): { isDense: boolean } | { error: string } {
+export function checkContent(
+  content: string,
+  style = DEFAULT_STYLE,
+): { isDense: boolean } | { error: string } {
   try {
     if (content.length > MAX_CHARS) throw new Error('content too long');
-    return { isDense: QRCode.create(content, QR_OPTIONS).version >= DENSE_VERSION };
+    return { isDense: QRCode.create(content, qrOptions(style)).version >= DENSE_VERSION };
   } catch {
     const bytes = byteLength(content);
+    if (style.logo && bytes > MAX_BYTES_WITH_LOGO && bytes <= MAX_BYTES) {
+      return {
+        error: `放 Logo 時內容要短一點（目前 ${formatNumber(bytes)} 位元組，上限 ${formatNumber(MAX_BYTES_WITH_LOGO)} 位元組）。請縮短內容或移除 Logo。`,
+      };
+    }
     return {
       error:
         bytes > MAX_BYTES

@@ -3,13 +3,15 @@ import QRCode from 'qrcode';
 import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
 import { checkContact, type Contact } from '../lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
-import { QR_OPTIONS, checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
+import { checkContent, detectInAppBrowser, qrOptions, trimInvisible } from '../lib/qr.ts';
+import { DEFAULT_STYLE, colorWarning, fitLogo, logoArea, type CodeStyle } from '../lib/style.ts';
 import { createSvg } from '../lib/svg.ts';
 import { findTracking } from '../lib/tracking.ts';
 import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
 import ClearableField from './ClearableField.tsx';
 import ContactFields from './ContactFields.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
+import StyleFields from './StyleFields.tsx';
 import WifiFields from './WifiFields.tsx';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
@@ -101,9 +103,36 @@ function saveFile(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-async function renderPng(content: string): Promise<Blob> {
+async function renderCode(content: string, style: CodeStyle, width: number): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
-  await QRCode.toCanvas(canvas, content, { ...QR_OPTIONS, width: DOWNLOAD_SIZE });
+  const options = qrOptions(style);
+  await QRCode.toCanvas(canvas, content, { ...options, width });
+  if (style.logo) {
+    const modules = QRCode.create(content, options).modules.size;
+    const scale = canvas.width / (modules + 2 * options.margin);
+    const area = logoArea(modules, style.logo);
+    const image = fitLogo(area, style.logo);
+    const ctx = canvas.getContext('2d')!;
+    const start = (length: number) => (canvas.width - length * scale) / 2;
+    // Modules begin at the next whole pixel. Do the same, or thin lines remain at the edges.
+    const [left, right] = [start(area.width), start(-area.width)].map(Math.ceil);
+    const [top, bottom] = [start(area.height), start(-area.height)].map(Math.ceil);
+    ctx.fillStyle = style.light;
+    ctx.fillRect(left, top, right - left, bottom - top);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(
+      style.logo.source,
+      start(image.width),
+      start(image.height),
+      image.width * scale,
+      image.height * scale,
+    );
+  }
+  return canvas;
+}
+
+async function renderPng(content: string, style: CodeStyle): Promise<Blob> {
+  const canvas = await renderCode(content, style, DOWNLOAD_SIZE);
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png'),
   );
@@ -126,7 +155,8 @@ export default function QRCodeGenerator() {
   const [shareSupported] = useState(canShareFiles);
   const [copySupported] = useState(canCopyImages);
   const [copied, setCopied] = useState(false);
-  const [png, setPng] = useState<{ content: string; blob: Blob } | null>(null);
+  const [style, setStyle] = useState(DEFAULT_STYLE);
+  const [png, setPng] = useState<{ content: string; style: CodeStyle; blob: Blob } | null>(null);
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
   const entered =
@@ -140,6 +170,7 @@ export default function QRCodeGenerator() {
   const content = 'content' in entered ? entered.content : '';
   const tracking = mode === 'text' ? findTracking(content) : null;
   const trackingRemoved = mode === 'text' && textWithTracking !== null;
+  const colorProblem = qrImageUrl ? colorWarning(style) : null;
   const inputError = 'error' in entered ? entered.error : error;
   const fileName = () => {
     if (mode === 'wifi') return wifiFileName(network.name);
@@ -151,7 +182,7 @@ export default function QRCodeGenerator() {
   useEffect(() => {
     setActionError(null);
     setCopied(false);
-  }, [content]);
+  }, [content, style]);
 
   useEffect(() => {
     if (!copied) return;
@@ -167,7 +198,7 @@ export default function QRCodeGenerator() {
       return;
     }
 
-    const result = checkContent(content);
+    const result = checkContent(content, style);
     if ('error' in result) {
       setQrImageUrl('');
       setIsDense(false);
@@ -186,10 +217,10 @@ export default function QRCodeGenerator() {
 
     // Ignore results that arrive after the input has changed again.
     let cancelled = false;
-    QRCode.toDataURL(content, { ...QR_OPTIONS, width: PREVIEW_SIZE })
-      .then((url) => {
+    renderCode(content, style, PREVIEW_SIZE)
+      .then((canvas) => {
         if (cancelled) return;
-        setQrImageUrl(url);
+        setQrImageUrl(canvas.toDataURL());
         setIsDense(result.isDense);
         setError('');
       })
@@ -202,7 +233,7 @@ export default function QRCodeGenerator() {
     return () => {
       cancelled = true;
     };
-  }, [content]);
+  }, [content, style]);
 
   // Render the PNG ahead of time: Safari only allows navigator.share() right after a tap,
   // so there must be no waiting between the tap and the share/copy/download.
@@ -213,9 +244,9 @@ export default function QRCodeGenerator() {
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      renderPng(content)
+      renderPng(content, style)
         .then((blob) => {
-          if (!cancelled) setPng({ content, blob });
+          if (!cancelled) setPng({ content, style, blob });
         })
         .catch(() => {
           // Rendered again on demand when the user taps a button.
@@ -225,15 +256,15 @@ export default function QRCodeGenerator() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [qrImageUrl, content]);
+  }, [qrImageUrl, content, style]);
 
-  const readyPng = png?.content === content ? png.blob : null;
+  const readyPng = png?.content === content && png.style === style ? png.blob : null;
 
   const handleDownload = async () => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      saveFile(readyPng ?? (await renderPng(content)), `${fileName()}.png`);
+      saveFile(readyPng ?? (await renderPng(content, style)), `${fileName()}.png`);
     } catch {
       setActionError({ content, message: '圖片檔產生失敗，請再試一次。' });
     }
@@ -243,7 +274,7 @@ export default function QRCodeGenerator() {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      saveFile(new Blob([createSvg(content)], { type: 'image/svg+xml' }), `${fileName()}.svg`);
+      saveFile(new Blob([createSvg(content, style)], { type: 'image/svg+xml' }), `${fileName()}.svg`);
     } catch {
       setActionError({ content, message: 'SVG 檔產生失敗，請改用「下載 QR Code」。' });
     }
@@ -254,7 +285,7 @@ export default function QRCodeGenerator() {
     setActionError(null);
     try {
       // Safari needs write() to be called right away, so pass on a promise instead of waiting.
-      const image = readyPng ?? renderPng(content);
+      const image = readyPng ?? renderPng(content, style);
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
       setCopied(true);
     } catch {
@@ -266,7 +297,7 @@ export default function QRCodeGenerator() {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      const blob = readyPng ?? (await renderPng(content));
+      const blob = readyPng ?? (await renderPng(content, style));
       const file = new File([blob], `${fileName()}.png`, { type: 'image/png' });
       await navigator.share({ files: [file] });
     } catch (e) {
@@ -298,7 +329,7 @@ export default function QRCodeGenerator() {
             <fieldset className="flex gap-1 mb-4 p-1 rounded-[16px] bg-[#f5f5f5]">
               <legend className="sr-only">QR Code 類型</legend>
               {MODES.map(({ value, label }) => (
-                <label key={value} className="relative flex-1 cursor-pointer">
+                <label key={value} className="relative flex-auto cursor-pointer">
                   <input
                     type="radio"
                     name="mode"
@@ -343,6 +374,9 @@ export default function QRCodeGenerator() {
               {copied && <p className="sr-only">已複製圖片。</p>}
               {trackingRemoved && <p className="sr-only">已去除追蹤碼。</p>}
               {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
+              {colorProblem && (
+                <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
+              )}
               {isDense && (
                 <p className="mt-3 text-amber-700 text-sm text-center">
                   內容較長，QR Code 會很密集、比較難掃描。建議縮短內容（例如改用短網址），列印時也請印大一點。
@@ -362,6 +396,7 @@ export default function QRCodeGenerator() {
                 }}
               />
             )}
+            <StyleFields style={style} onChange={setStyle} />
           </div>
 
           {qrImageUrl ? (
