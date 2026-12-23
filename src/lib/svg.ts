@@ -56,7 +56,7 @@ function outlinePath(size: number, isDark: (x: number, y: number) => boolean): s
 
 /** The code as a vector image, for printing at any size. */
 export function createSvg(content: string, style = DEFAULT_STYLE): string {
-  const { modules } = QRCode.create(content, qrOptions(style));
+  const { modules } = QRCode.create(content, qrOptions(content, style));
   const { size } = modules;
   // Leave out the modules behind the logo. Covering them would leave hairlines at the edges.
   const area = style.logo ? logoArea(size, style.logo) : { width: 0, height: 0 };

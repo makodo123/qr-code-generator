@@ -105,8 +105,9 @@ function saveFile(blob: Blob, name: string) {
 
 async function renderCode(content: string, style: CodeStyle, width: number): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
-  const options = qrOptions(style);
-  await QRCode.toCanvas(canvas, content, { ...options, width });
+  const options = qrOptions(content, style);
+  // The tiny extra keeps rounding errors in the package from making some sizes one pixel smaller.
+  await QRCode.toCanvas(canvas, content, { ...options, width: width + 1e-6 });
   if (style.logo) {
     const modules = QRCode.create(content, options).modules.size;
     const scale = canvas.width / (modules + 2 * options.margin);

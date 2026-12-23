@@ -9,7 +9,6 @@ import {
   MAX_BYTES,
   MAX_BYTES_WITH_LOGO,
   MAX_CHARS,
-  QR_OPTIONS,
   checkContent,
   detectInAppBrowser,
   qrOptions,
@@ -83,7 +82,7 @@ test('detectInAppBrowser', () => {
 test('codes made with the app options decode to the same content', async () => {
   const contents = ['a', 'https://example.com/a?b=1&c=%20x#z', '繁體中文，「測試」', '👨‍👩‍👧‍👦🇹🇼', '第一行\n第二行', 'ABC123abc中文456'];
   for (const content of contents) {
-    const png = PNG.sync.read(await QRCode.toBuffer(content, { ...QR_OPTIONS, width: 1024 }));
+    const png = PNG.sync.read(await QRCode.toBuffer(content, { ...qrOptions(content, DEFAULT_STYLE), width: 1024 }));
     const code = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
     assert.equal(code && Buffer.from(code.binaryData).toString('utf8'), content);
   }
@@ -178,7 +177,7 @@ test('createSvg fills exactly the dark modules, with a margin of 4', () => {
   for (const content of ['a', 'https://example.com/a?b=1', '繁體中文 🎉'.repeat(20), 'x'.repeat(MAX_BYTES)]) {
     const svg = createSvg(content);
     assert.ok(!svg.includes('stroke'));
-    const { modules } = QRCode.create(content, QR_OPTIONS);
+    const { modules } = QRCode.create(content, qrOptions(content, DEFAULT_STYLE));
     const rows = readSvg(svg);
     assert.equal(rows.length, modules.size + 8);
     rows.forEach((row, y) =>
@@ -316,9 +315,9 @@ test('the area behind the logo is centred, inside the limit and big enough for t
 
 test('codes still decode when everything behind the logo is wrong', () => {
   const style = { ...DEFAULT_STYLE, logo: logo(1, 1) };
-  for (const length of [1, 10, 25, 60, 120, 250, 500]) {
+  for (const length of [1, 10, 25, 58, 59, 74, 75, 120, 194, 250, 500]) {
     const content = 'https://example.com/?q='.repeat(30).slice(0, length);
-    const { modules } = QRCode.create(content, qrOptions(style));
+    const { modules } = QRCode.create(content, qrOptions(content, style));
     const area = logoArea(modules.size, style.logo);
     const scale = 6;
     const side = (modules.size + 8) * scale;
@@ -355,7 +354,7 @@ test('createSvg uses the chosen colours and puts the logo in the middle', () => 
   assert.ok(Math.abs(2 * x + width - rows.length) < 1e-9 && Math.abs(2 * y + height - rows.length) < 1e-9);
 
   // No dark modules behind the logo, and all others unchanged.
-  const { modules } = QRCode.create('abc', qrOptions({ ...DEFAULT_STYLE, logo: logo(2, 1) }));
+  const { modules } = QRCode.create('abc', qrOptions('abc', { ...DEFAULT_STYLE, logo: logo(2, 1) }));
   const area = logoArea(modules.size, { width: 2, height: 1 });
   const centre = (modules.size - 1) / 2;
   for (let r = 0; r < modules.size; r++) {
@@ -365,4 +364,17 @@ test('createSvg uses the chosen colours and puts the logo in the middle', () => 
     }
   }
   assert.ok(svg.includes('xlink:href="data:image/png;base64,TEST"'));
+});
+
+test('codes with a logo never have the size where scanners look for a mark in the middle', () => {
+  const style = { ...DEFAULT_STYLE, logo: logo(3, 1) };
+  for (let length = 1; length <= MAX_BYTES_WITH_LOGO; length += length < 220 ? 1 : 25) {
+    const content = 'a'.repeat(length);
+    const options = qrOptions(content, style);
+    const { version } = QRCode.create(content, options);
+    assert.ok(version < 7 || version > 13, `${length} characters: version ${version}`);
+    assert.ok(options.errorCorrectionLevel === 'H' || (options.errorCorrectionLevel === 'Q' && version < 7));
+  }
+  assert.equal(qrOptions('a'.repeat(100), DEFAULT_STYLE).errorCorrectionLevel, 'M');
+  assert.equal(qrOptions('a'.repeat(100), DEFAULT_STYLE).version, undefined);
 });

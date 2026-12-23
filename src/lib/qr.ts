@@ -1,16 +1,34 @@
 import QRCode from 'qrcode';
 import { DEFAULT_STYLE, type CodeStyle } from './style.ts';
 
-/** A logo hides part of the code, which takes the highest error correction level to repair. */
-export function qrOptions({ dark, light, logo }: CodeStyle) {
-  return {
-    errorCorrectionLevel: logo ? 'H' : 'M',
-    margin: 2,
-    color: { dark, light },
-  } as const;
+interface QrOptions {
+  errorCorrectionLevel: 'M' | 'Q' | 'H';
+  version?: number;
+  margin: number;
+  color: { dark: string; light: string };
 }
 
-export const QR_OPTIONS = qrOptions(DEFAULT_STYLE);
+// Codes of these versions (sizes) have a small position mark exactly in the middle. With a logo
+// on top, some scanners mistake details of the logo for the mark and misread the whole code.
+const FIRST_WITH_CENTRE_MARK = 7;
+const LAST_WITH_CENTRE_MARK = 13;
+
+/** Settings for the qrcode package. Throws an error if the content is too long. */
+export function qrOptions(content: string, { dark, light, logo }: CodeStyle): QrOptions {
+  const options = { margin: 2, color: { dark, light } };
+  if (!logo) return { ...options, errorCorrectionLevel: 'M' };
+
+  // A logo hides part of the code, which takes a high error correction level to repair.
+  const versionAt = (errorCorrectionLevel: 'Q' | 'H') =>
+    QRCode.create(content, { errorCorrectionLevel }).version;
+  const version = versionAt('H');
+  if (version < FIRST_WITH_CENTRE_MARK || version > LAST_WITH_CENTRE_MARK) {
+    return { ...options, errorCorrectionLevel: 'H' };
+  }
+  // Slightly too long: the second highest level still repairs over three times what is hidden.
+  if (versionAt('Q') < FIRST_WITH_CENTRE_MARK) return { ...options, errorCorrectionLevel: 'Q' };
+  return { ...options, errorCorrectionLevel: 'H', version: LAST_WITH_CENTRE_MARK + 1 };
+}
 
 // Byte-mode capacity of the largest QR code (version 40) at error correction levels M and H.
 export const MAX_BYTES = 2331;
@@ -44,7 +62,7 @@ export function checkContent(
 ): { isDense: boolean } | { error: string } {
   try {
     if (content.length > MAX_CHARS) throw new Error('content too long');
-    return { isDense: QRCode.create(content, qrOptions(style)).version >= DENSE_VERSION };
+    return { isDense: QRCode.create(content, qrOptions(content, style)).version >= DENSE_VERSION };
   } catch {
     const bytes = byteLength(content);
     if (style.logo && bytes > MAX_BYTES_WITH_LOGO && bytes <= MAX_BYTES) {
