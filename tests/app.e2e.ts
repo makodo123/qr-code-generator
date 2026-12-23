@@ -15,6 +15,8 @@ const downloadButton = (page: Page) => page.getByRole('button', { name: /PNG/ })
 const svgButton = (page: Page) => page.getByRole('button', { name: /SVG/ });
 const copyButton = (page: Page) => page.getByRole('button', { name: '複製圖片' });
 const wifiMode = (page: Page) => page.getByText('Wi-Fi', { exact: true });
+const contactMode = (page: Page) => page.getByText('電子名片', { exact: true });
+const contactField = (page: Page, name: string) => page.getByRole('textbox', { name, exact: true });
 const wifiName = (page: Page) => page.getByRole('textbox', { name: '網路名稱' });
 const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' });
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
@@ -369,4 +371,53 @@ test('tracking parameters are only removed on request, and can be restored', asy
   await input(page).fill('something else');
   await expect(undo).toHaveCount(0);
   await expect(page.getByText(/追蹤碼/)).toHaveCount(0);
+});
+
+test('contact card: guides through the fields and makes a vCard', async ({ page }) => {
+  await page.goto('');
+  await contactMode(page).click();
+  await expect(page.getByText('請輸入姓名')).toBeVisible();
+  await contactField(page, '姓名').fill('王小明');
+  await expect(page.getByText('請再輸入電話、Email 或其他資料')).toBeVisible();
+  await contactField(page, 'Email').fill('ming@');
+  await expect(page.getByText(/Email 不完整/)).toBeVisible();
+  await expect(downloadButton(page)).toHaveCount(0);
+  await contactField(page, 'Email').fill('ming@example.com');
+  await expect(page.getByText('掃描就能加入聯絡人')).toBeVisible();
+
+  const file = await download(page);
+  expect(decode(file.data)).toBe(
+    'BEGIN:VCARD\nVERSION:3.0\nN:王小明;;;;\nFN:王小明\nEMAIL:ming@example.com\nEND:VCARD',
+  );
+  expect(file.name).toBe('qrcode-名片-王小明.png');
+  expect((await download(page, svgButton(page))).name).toBe('qrcode-名片-王小明.svg');
+});
+
+test('contact card: extra fields open on request and stay open while they are used', async ({ page }) => {
+  await page.goto('');
+  await contactMode(page).click();
+  await contactField(page, '姓名').fill('王小明');
+  await expect(contactField(page, '地址')).toHaveCount(0);
+  await page.getByRole('button', { name: /更多欄位/ }).click();
+  await expect(contactField(page, '公司電話')).toBeFocused();
+  await contactField(page, '公司電話').fill('02-1234-5678');
+
+  await wifiMode(page).click();
+  await contactMode(page).click();
+  await expect(contactField(page, '公司電話')).toHaveValue('02-1234-5678');
+  await page.getByRole('button', { name: '清除公司電話' }).click();
+  await expect(contactField(page, '公司電話')).toBeFocused();
+  await contactField(page, '地址').fill('台北市');
+  expect(decode((await download(page)).data)).toContain('ADR;TYPE=WORK:;;台北市;;;;');
+});
+
+test('contact card: phones show the right keyboard and offer to fill in the details', async ({ page }) => {
+  await page.goto('');
+  await contactMode(page).click();
+  await expect(contactField(page, '手機')).toHaveAttribute('inputmode', 'tel');
+  await expect(contactField(page, 'Email')).toHaveAttribute('inputmode', 'email');
+  await expect(contactField(page, '姓名')).toHaveAttribute('autocomplete', 'name');
+  // A Wi-Fi password must never be stored or suggested by the browser.
+  await wifiMode(page).click();
+  await expect(wifiPassword(page)).toHaveAttribute('autocomplete', 'off');
 });
