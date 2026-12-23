@@ -73,6 +73,22 @@ test('the content never leaves the page, and it works offline', async ({ page, c
   expect(urls.filter((url) => url.includes('secret-content'))).toEqual([]);
 });
 
+test('the content security policy blocks connections and injected scripts', async ({ page }) => {
+  await page.goto('');
+  const blocked = await page.evaluate(async () => {
+    const directives: string[] = [];
+    document.addEventListener('securitypolicyviolation', (e) => directives.push(e.effectiveDirective));
+    await fetch('https://example.com/?leak').catch(() => {});
+    new Image().src = 'https://example.com/?leak';
+    const script = document.createElement('script');
+    script.textContent = 'window.injected = true';
+    document.head.append(script);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { directives: directives.sort(), injected: 'injected' in window };
+  });
+  expect(blocked).toEqual({ directives: ['connect-src', 'img-src', 'script-src-elem'], injected: false });
+});
+
 test('too long and dense content is explained', async ({ page }) => {
   await page.goto('');
   await input(page).fill('測'.repeat(778));
@@ -134,7 +150,7 @@ for (const [name, value] of [['random', null], ['blank', 255]] as const) {
 test('the preview keeps its shape and corners on a narrow page with large text', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('');
-  await page.addStyleTag({ content: 'html { font-size: 200% }' });
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
   await input(page).fill('https://example.com');
   const box = (await qrImage(page).boundingBox())!;
   expect(Math.abs(box.width - box.height)).toBeLessThan(1);
