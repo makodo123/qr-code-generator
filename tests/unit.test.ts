@@ -17,6 +17,7 @@ import {
 import { DEFAULT_STYLE, colorWarning, fitLogo, logoArea, type Logo } from '../src/lib/style.ts';
 import { createSvg } from '../src/lib/svg.ts';
 import { findTracking } from '../src/lib/tracking.ts';
+import { parseStoredStyle } from '../src/lib/useStoredStyle.ts';
 import { checkWifi } from '../src/lib/wifi.ts';
 
 test('trimInvisible removes blanks and invisible characters around the content only', () => {
@@ -347,7 +348,7 @@ test('checkContent allows less content next to a logo', () => {
 test('createSvg uses the chosen colours and puts the logo in the middle', () => {
   const plain = createSvg('abc');
   assert.ok(plain.includes('fill="#000000"') && plain.includes('fill="#ffffff"') && !plain.includes('<image'));
-  const svg = createSvg('abc', { dark: '#123456', light: '#fedcba', logo: logo(2, 1) });
+  const svg = createSvg('abc', { ...DEFAULT_STYLE, dark: '#123456', light: '#fedcba', logo: logo(2, 1) });
   assert.ok(svg.includes('fill="#123456"') && svg.includes('fill="#fedcba"') && !svg.includes('#000000'));
   const rows = readSvg(svg);
   const [, x, y, width, height] = /<image x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(svg)!.map(Number);
@@ -364,6 +365,30 @@ test('createSvg uses the chosen colours and puts the logo in the middle', () => 
     }
   }
   assert.ok(svg.includes('xlink:href="data:image/png;base64,TEST"'));
+});
+
+test('createSvg puts the caption below the code without covering or squeezing it', () => {
+  const plain = createSvg('abc');
+  const svg = createSvg('abc', DEFAULT_STYLE, { dataUrl: 'data:image/png;base64,TEXT', width: 4000, height: 500 });
+  const [, full] = /viewBox="0 0 (\d+) \1"/.exec(plain)!.map(Number);
+  assert.ok(svg.includes(`viewBox="0 0 ${full} ${full * 1.125}"`));
+  assert.ok(svg.includes('width="1024" height="1152"'));
+  assert.ok(svg.includes(`<image x="0" y="${full}" width="${full}" height="${full / 8}" xlink:href="data:image/png;base64,TEXT"/>`));
+  assert.ok(svg.includes(`d="M0 0H${full}V${full * 1.125}H0z"`), 'the background reaches to the bottom');
+  assert.equal(/evenodd" d="([^"]+)"/.exec(svg)![1], /evenodd" d="([^"]+)"/.exec(plain)![1]);
+});
+
+test('parseStoredStyle only accepts what the page has stored itself', () => {
+  const logoUrl = 'data:image/png;base64,iVBORw0KGgo=';
+  const good = { dark: '#123abc', light: '#ffffff', logo: logoUrl };
+  assert.deepEqual(parseStoredStyle(JSON.stringify(good)), good);
+  assert.deepEqual(parseStoredStyle(JSON.stringify({ ...good, logo: null, extra: 1 })), { ...good, logo: null });
+  for (const logo of ['https://example.com/a.png', 'data:image/svg+xml;base64,AAAA', `${logoUrl}"/><script>`, 5, {}]) {
+    assert.equal(parseStoredStyle(JSON.stringify({ ...good, logo }))!.logo, null);
+  }
+  for (const json of [null, '', '{', 'null', '5', '[]', '{}', JSON.stringify({ ...good, dark: 'red' }), JSON.stringify({ ...good, light: '#fff"/>' }), JSON.stringify({ ...good, dark: ['#123abc'] })]) {
+    assert.equal(parseStoredStyle(json), null, `${json}`);
+  }
 });
 
 test('codes with a logo never have the size where scanners look for a mark in the middle', () => {

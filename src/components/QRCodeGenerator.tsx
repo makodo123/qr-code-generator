@@ -1,28 +1,33 @@
 import { useState, useEffect } from 'react';
-import QRCode from 'qrcode';
+import { flushSync } from 'react-dom';
 import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
 import { checkContact, type Contact } from '../lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
-import { checkContent, detectInAppBrowser, qrOptions, trimInvisible } from '../lib/qr.ts';
-import { DEFAULT_STYLE, colorWarning, fitLogo, logoArea, type CodeStyle } from '../lib/style.ts';
-import { createSvg } from '../lib/svg.ts';
+import { checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
+import { canReadCanvas, renderCaption, renderCode, renderPng } from '../lib/render.ts';
+import { colorWarning, type CodeStyle } from '../lib/style.ts';
+import { createSvg, svgColor } from '../lib/svg.ts';
 import { findTracking } from '../lib/tracking.ts';
+import { useStoredStyle } from '../lib/useStoredStyle.ts';
 import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
 import ClearableField from './ClearableField.tsx';
 import ContactFields from './ContactFields.tsx';
+import PrintSheet, { type PrintJob } from './PrintSheet.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import StyleFields from './StyleFields.tsx';
 import WifiFields from './WifiFields.tsx';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
 const PREVIEW_SIZE = 600;
-// Large enough for dense codes to stay scannable and for printing.
-const DOWNLOAD_SIZE = 1024;
+// Sharp on a full page (about 350 dpi).
+const PRINT_SIZE = 2048;
+// The text in SVG files is a picture, so make it large enough for a poster.
+const SVG_CAPTION_SIZE = 4096;
 
 const MODES = [
-  { value: 'text', label: '網址或文字' },
-  { value: 'wifi', label: 'Wi-Fi' },
-  { value: 'contact', label: '電子名片' },
+  { value: 'text', label: '網址或文字', captionExample: '例如 掃我看菜單' },
+  { value: 'wifi', label: 'Wi-Fi', captionExample: '例如 免費 Wi-Fi' },
+  { value: 'contact', label: '電子名片', captionExample: '例如 掃描加入聯絡人' },
 ] as const;
 type Mode = (typeof MODES)[number]['value'];
 
@@ -66,31 +71,6 @@ function canCopyImages(): boolean {
   );
 }
 
-// Browsers with fingerprinting protection (e.g. Tor Browser) return random or blank pixels when
-// a page reads a canvas, which would silently produce an unscannable image. Draw a black and a
-// white half and check that they come back; slight noise is harmless.
-let canvasVerified = false;
-
-function canReadCanvas(): boolean {
-  if (canvasVerified) return true;
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 16;
-    canvas.height = 16;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, 16, 8);
-    const { data } = ctx.getImageData(0, 0, 16, 16);
-    // The first half of the data is the black part. Every 4th value is alpha.
-    canvasVerified = data.every((v, i) => i % 4 === 3 || v > 127 === i >= data.length / 2);
-    return canvasVerified;
-  } catch {
-    return false;
-  }
-}
-
 function saveFile(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -101,42 +81,6 @@ function saveFile(blob: Blob, name: string) {
   document.body.removeChild(a);
   // Some browsers start the download asynchronously; keep the URL alive for a while.
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
-async function renderCode(content: string, style: CodeStyle, width: number): Promise<HTMLCanvasElement> {
-  const canvas = document.createElement('canvas');
-  const options = qrOptions(content, style);
-  // The tiny extra keeps rounding errors in the package from making some sizes one pixel smaller.
-  await QRCode.toCanvas(canvas, content, { ...options, width: width + 1e-6 });
-  if (style.logo) {
-    const modules = QRCode.create(content, options).modules.size;
-    const scale = canvas.width / (modules + 2 * options.margin);
-    const area = logoArea(modules, style.logo);
-    const image = fitLogo(area, style.logo);
-    const ctx = canvas.getContext('2d')!;
-    const start = (length: number) => (canvas.width - length * scale) / 2;
-    // Modules begin at the next whole pixel. Do the same, or thin lines remain at the edges.
-    const [left, right] = [start(area.width), start(-area.width)].map(Math.ceil);
-    const [top, bottom] = [start(area.height), start(-area.height)].map(Math.ceil);
-    ctx.fillStyle = style.light;
-    ctx.fillRect(left, top, right - left, bottom - top);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(
-      style.logo.source,
-      start(image.width),
-      start(image.height),
-      image.width * scale,
-      image.height * scale,
-    );
-  }
-  return canvas;
-}
-
-async function renderPng(content: string, style: CodeStyle): Promise<Blob> {
-  const canvas = await renderCode(content, style, DOWNLOAD_SIZE);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png'),
-  );
 }
 
 export default function QRCodeGenerator() {
@@ -156,7 +100,8 @@ export default function QRCodeGenerator() {
   const [shareSupported] = useState(canShareFiles);
   const [copySupported] = useState(canCopyImages);
   const [copied, setCopied] = useState(false);
-  const [style, setStyle] = useState(DEFAULT_STYLE);
+  const { style, setStyle, remember, setRemember, rememberFailed } = useStoredStyle();
+  const [printJob, setPrintJob] = useState<PrintJob | null>(null);
   const [png, setPng] = useState<{ content: string; style: CodeStyle; blob: Blob } | null>(null);
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
@@ -183,6 +128,7 @@ export default function QRCodeGenerator() {
   useEffect(() => {
     setActionError(null);
     setCopied(false);
+    setPrintJob(null);
   }, [content, style]);
 
   useEffect(() => {
@@ -271,13 +217,34 @@ export default function QRCodeGenerator() {
     }
   };
 
-  const handleDownloadSvg = () => {
+  const handleDownloadSvg = async () => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      saveFile(new Blob([createSvg(content, style)], { type: 'image/svg+xml' }), `${fileName()}.svg`);
+      const text = style.caption.trim();
+      const canvas = text && (await renderCaption(text, svgColor(style.dark), SVG_CAPTION_SIZE));
+      const caption = canvas
+        ? { dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height }
+        : null;
+      const svg = createSvg(content, style, caption);
+      saveFile(new Blob([svg], { type: 'image/svg+xml' }), `${fileName()}.svg`);
     } catch {
       setActionError({ content, message: 'SVG 檔產生失敗，請改用「下載 QR Code」。' });
+    }
+  };
+
+  const handlePrint = async (copies: PrintJob['copies']) => {
+    if (!content || !qrImageUrl) return;
+    setActionError(null);
+    try {
+      const imageUrl = (await renderCode(content, style, PRINT_SIZE)).toDataURL();
+      // The sheet stays in place afterwards: phones return from print() before they print.
+      flushSync(() => setPrintJob({ imageUrl, copies }));
+      const images = document.querySelectorAll<HTMLImageElement>('#print-sheet img');
+      await Promise.all(Array.from(images, (image) => image.decode()));
+      window.print();
+    } catch {
+      setActionError({ content, message: '無法列印，請先「下載 QR Code」再列印圖片。' });
     }
   };
 
@@ -313,195 +280,232 @@ export default function QRCodeGenerator() {
   };
 
   return (
-    <main className="min-h-screen bg-[#f5f5f5] flex items-center justify-center p-4 font-sans text-[#1a1a1a]">
-      <div className="bg-white rounded-[24px] shadow-[0_2px_8px_rgba(0,0,0,0.04)] w-full max-w-md p-[min(2rem,8vw)] pt-10">
-        <div className="flex flex-col items-center mb-8">
-          <div className="bg-[#f5f5f5] p-3 rounded-full mb-4">
-            <QrCode className="w-8 h-8 text-[#1a1a1a]" aria-hidden="true" />
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
-          <p className="text-[#6b6b6b] text-sm mt-2 text-center">
-            網址、文字、Wi-Fi 或電子名片，立即產生。
-          </p>
-        </div>
-
-        <div className="space-y-6">
-          <div>
-            <fieldset className="flex gap-1 mb-4 p-1 rounded-[16px] bg-[#f5f5f5]">
-              <legend className="sr-only">QR Code 類型</legend>
-              {MODES.map(({ value, label }) => (
-                <label key={value} className="relative flex-auto cursor-pointer">
-                  <input
-                    type="radio"
-                    name="mode"
-                    value={value}
-                    checked={mode === value}
-                    onChange={() => setMode(value)}
-                    className="peer sr-only"
-                  />
-                  <span className="block py-2 rounded-[12px] text-sm text-center font-medium text-[#6b6b6b] transition-colors hover:text-[#1a1a1a] peer-checked:bg-white peer-checked:text-[#1a1a1a] peer-checked:shadow-sm forced-colors:peer-checked:underline peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a]">
-                    {label}
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-
-            {mode === 'text' ? (
-              <ClearableField
-                id="qr-input"
-                label="網址或文字"
-                labelHidden
-                multiline
-                icon={<LinkIcon className="h-5 w-5" aria-hidden="true" />}
-                value={text}
-                onChange={(value) => {
-                  setText(value);
-                  setTextWithTracking(null);
-                }}
-                placeholder="輸入網址或文字，例如 https://example.com"
-                invalid={!!inputError}
-              />
-            ) : mode === 'wifi' ? (
-              <WifiFields
-                network={network}
-                onChange={setNetwork}
-                invalidField={'field' in entered ? entered.field : null}
-              />
-            ) : (
-              <ContactFields contact={contact} onChange={setContact} />
-            )}
-            <div id="qr-status" role="status" aria-live="polite">
-              {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
-              {copied && <p className="sr-only">已複製圖片。</p>}
-              {trackingRemoved && <p className="sr-only">已去除追蹤碼。</p>}
-              {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
-              {colorProblem && (
-                <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
-              )}
-              {isDense && (
-                <p className="mt-3 text-amber-700 text-sm text-center">
-                  內容較長，QR Code 會很密集、比較難掃描。建議縮短內容（例如改用短網址），列印時也請印大一點。
-                </p>
-              )}
+    <>
+      {printJob && <PrintSheet {...printJob} />}
+      <main
+        className={`min-h-screen bg-[#f5f5f5] flex items-center justify-center p-4 font-sans text-[#1a1a1a] ${printJob ? 'print:hidden' : ''}`}
+      >
+        <div className="bg-white rounded-[24px] shadow-[0_2px_8px_rgba(0,0,0,0.04)] w-full max-w-md p-[min(2rem,8vw)] pt-10">
+          <div className="flex flex-col items-center mb-8">
+            <div className="bg-[#f5f5f5] p-3 rounded-full mb-4">
+              <QrCode className="w-8 h-8 text-[#1a1a1a]" aria-hidden="true" />
             </div>
-            {(tracking || trackingRemoved) && (
-              <TrackingNotice
-                names={tracking?.names ?? null}
-                onRemove={() => {
-                  setTextWithTracking(text);
-                  setText(tracking!.cleaned);
-                }}
-                onUndo={() => {
-                  setText(textWithTracking!);
-                  setTextWithTracking(null);
-                }}
-              />
-            )}
-            <StyleFields style={style} onChange={setStyle} />
+            <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
+            <p className="text-[#6b6b6b] text-sm mt-2 text-center">
+              網址、文字、Wi-Fi 或電子名片，立即產生。
+            </p>
           </div>
 
-          {qrImageUrl ? (
-            <div className="flex flex-col items-center space-y-6">
-              <div className="p-2 border border-[#e5e5e5] rounded-[16px] bg-white">
-                {/* No rounded corners: they cut into the corner marks of dense codes. */}
-                <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] h-auto aspect-square" />
-              </div>
+          <div className="space-y-6">
+            <div>
+              <fieldset className="flex gap-1 mb-4 p-1 rounded-[16px] bg-[#f5f5f5]">
+                <legend className="sr-only">QR Code 類型</legend>
+                {MODES.map(({ value, label }) => (
+                  <label key={value} className="relative flex-auto cursor-pointer">
+                    <input
+                      type="radio"
+                      name="mode"
+                      value={value}
+                      checked={mode === value}
+                      onChange={() => setMode(value)}
+                      className="peer sr-only"
+                    />
+                    <span className="block py-2 rounded-[12px] text-sm text-center font-medium text-[#6b6b6b] transition-colors hover:text-[#1a1a1a] peer-checked:bg-white peer-checked:text-[#1a1a1a] peer-checked:shadow-sm forced-colors:peer-checked:underline peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a]">
+                      {label}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
 
-              {mode === 'wifi' && (
-                <p className="text-[#6b6b6b] text-sm text-center">
-                  用手機相機掃描就能連上 Wi-Fi。
-                  {!network.open && (
-                    <>
-                      <br />
-                      拿到這張圖的人也看得到密碼。
-                    </>
-                  )}
-                </p>
+              {mode === 'text' ? (
+                <ClearableField
+                  id="qr-input"
+                  label="網址或文字"
+                  labelHidden
+                  multiline
+                  icon={<LinkIcon className="h-5 w-5" aria-hidden="true" />}
+                  value={text}
+                  onChange={(value) => {
+                    setText(value);
+                    setTextWithTracking(null);
+                  }}
+                  placeholder="輸入網址或文字，例如 https://example.com"
+                  invalid={!!inputError}
+                />
+              ) : mode === 'wifi' ? (
+                <WifiFields
+                  network={network}
+                  onChange={setNetwork}
+                  invalidField={'field' in entered ? entered.field : null}
+                />
+              ) : (
+                <ContactFields contact={contact} onChange={setContact} />
               )}
-
-              {mode === 'contact' && (
-                <p className="text-[#6b6b6b] text-sm text-center">用手機相機掃描就能加入聯絡人。</p>
-              )}
-
-              {inAppBrowser && (
-                <div className="w-full flex gap-2 rounded-[12px] bg-[#f5f5f5] p-3 text-sm text-[#333333]">
-                  <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                  <p>
-                    在 {inAppBrowser} 的內建瀏覽器中，下載按鈕可能沒有反應。請
-                    <strong className="font-semibold">長按上方的 QR Code 圖片</strong>
-                    來儲存，或改用 Safari、Chrome 開啟本頁。
-                    {inAppBrowser === 'LINE' && (
-                      <>
-                        {' '}
-                        <a href={externalBrowserUrl()} className="underline font-medium">
-                          用預設瀏覽器開啟
-                        </a>
-                        （需重新輸入內容）
-                      </>
-                    )}
-                  </p>
-                </div>
-              )}
-
-              <div className="w-full space-y-3">
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  aria-label="下載 QR Code（PNG 圖檔）"
-                  className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
-                >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  <span>下載 QR Code</span>
-                </button>
-                <div className="flex flex-wrap gap-3 empty:hidden">
-                  {copySupported && (
-                    <button type="button" onClick={handleCopy} className={SECONDARY_BUTTON}>
-                      {copied ? (
-                        <Check className="w-4 h-4" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-4 h-4" aria-hidden="true" />
-                      )}
-                      <span>{copied ? '已複製' : '複製圖片'}</span>
-                    </button>
-                  )}
-                  {shareSupported && (
-                    <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
-                      <Share2 className="w-4 h-4" aria-hidden="true" />
-                      <span>分享或儲存圖片</span>
-                    </button>
-                  )}
-                </div>
-                <p className="text-[#6b6b6b] text-sm text-center">
-                  要印海報或招牌？{' '}
-                  <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
-                    下載 SVG 向量檔
-                  </button>
-                </p>
-                {actionError?.content === content && (
-                  <p role="alert" className="text-red-600 text-sm text-center">
-                    {actionError.message}
+              <div id="qr-status" role="status" aria-live="polite">
+                {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
+                {copied && <p className="sr-only">已複製圖片。</p>}
+                {trackingRemoved && <p className="sr-only">已去除追蹤碼。</p>}
+                {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
+                {colorProblem && (
+                  <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
+                )}
+                {isDense && (
+                  <p className="mt-3 text-amber-700 text-sm text-center">
+                    內容較長，QR Code 會很密集、比較難掃描。建議縮短內容（例如改用短網址），列印時也請印大一點。
                   </p>
                 )}
               </div>
+              {(tracking || trackingRemoved) && (
+                <TrackingNotice
+                  names={tracking?.names ?? null}
+                  onRemove={() => {
+                    setTextWithTracking(text);
+                    setText(tracking!.cleaned);
+                  }}
+                  onUndo={() => {
+                    setText(textWithTracking!);
+                    setTextWithTracking(null);
+                  }}
+                />
+              )}
+              <StyleFields
+                style={style}
+                onChange={setStyle}
+                captionExample={MODES.find(({ value }) => value === mode)!.captionExample}
+                remember={remember}
+                onRememberChange={setRemember}
+                rememberFailed={rememberFailed}
+              />
             </div>
-          ) : (
-            !inputError && (
-              <div className="flex flex-col items-center justify-center space-y-4 py-8 border-2 border-dashed border-[#e5e5e5] rounded-[16px] bg-[#fafafa]">
-                <div className="text-[#9e9e9e]">
-                  <QrCode className="w-12 h-12 opacity-20" aria-hidden="true" />
-                </div>
-                <p aria-live="polite" className="px-4 text-[#6b6b6b] text-sm text-center font-medium">
-                  {'hint' in entered ? entered.hint : 'QR Code 會顯示在這裡'}
-                </p>
-              </div>
-            )
-          )}
 
-          <p className="text-[#6b6b6b] text-xs text-center">
-            QR Code 在你的瀏覽器中產生，內容不會上傳。
-          </p>
+            {qrImageUrl ? (
+              <div className="flex flex-col items-center space-y-6">
+                <div className="p-2 border border-[#e5e5e5] rounded-[16px] bg-white">
+                  {/* No rounded corners: they cut into the corner marks of dense codes. */}
+                  <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] h-auto" />
+                </div>
+
+                {mode === 'wifi' && (
+                  <p className="text-[#6b6b6b] text-sm text-center">
+                    用手機相機掃描就能連上 Wi-Fi。
+                    {!network.open && (
+                      <>
+                        <br />
+                        拿到這張圖的人也看得到密碼。
+                      </>
+                    )}
+                  </p>
+                )}
+
+                {mode === 'contact' && (
+                  <p className="text-[#6b6b6b] text-sm text-center">用手機相機掃描就能加入聯絡人。</p>
+                )}
+
+                {inAppBrowser && (
+                  <div className="w-full flex gap-2 rounded-[12px] bg-[#f5f5f5] p-3 text-sm text-[#333333]">
+                    <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                    <p>
+                      在 {inAppBrowser} 的內建瀏覽器中，下載按鈕可能沒有反應。請
+                      <strong className="font-semibold">長按上方的 QR Code 圖片</strong>
+                      來儲存，或改用 Safari、Chrome 開啟本頁。
+                      {inAppBrowser === 'LINE' && (
+                        <>
+                          {' '}
+                          <a href={externalBrowserUrl()} className="underline font-medium">
+                            用預設瀏覽器開啟
+                          </a>
+                          （需重新輸入內容）
+                        </>
+                      )}
+                    </p>
+                  </div>
+                )}
+
+                <div className="w-full space-y-3">
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    aria-label="下載 QR Code（PNG 圖檔）"
+                    className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
+                  >
+                    <Download className="w-4 h-4" aria-hidden="true" />
+                    <span>下載 QR Code</span>
+                  </button>
+                  <div className="flex flex-wrap gap-3 empty:hidden">
+                    {copySupported && (
+                      <button type="button" onClick={handleCopy} className={SECONDARY_BUTTON}>
+                        {copied ? (
+                          <Check className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Copy className="w-4 h-4" aria-hidden="true" />
+                        )}
+                        <span>{copied ? '已複製' : '複製圖片'}</span>
+                      </button>
+                    )}
+                    {shareSupported && (
+                      <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
+                        <Share2 className="w-4 h-4" aria-hidden="true" />
+                        <span>分享或儲存圖片</span>
+                      </button>
+                    )}
+                  </div>
+                  {!inAppBrowser && (
+                    // The browsers inside other apps cannot print.
+                    <p className="text-[#6b6b6b] text-sm text-center">
+                      直接列印 A4：
+                      <button
+                        type="button"
+                        onClick={() => handlePrint(1)}
+                        aria-label="列印，整頁一個"
+                        className={TEXT_BUTTON}
+                      >
+                        整頁一個
+                      </button>
+                      <span className="mx-2" aria-hidden="true">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handlePrint(4)}
+                        aria-label="列印，一頁四個"
+                        className={TEXT_BUTTON}
+                      >
+                        一頁四個
+                      </button>
+                    </p>
+                  )}
+                  <p className="text-[#6b6b6b] text-sm text-center">
+                    要印海報或招牌？{' '}
+                    <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
+                      下載 SVG 向量檔
+                    </button>
+                  </p>
+                  {actionError?.content === content && (
+                    <p role="alert" className="text-red-600 text-sm text-center">
+                      {actionError.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              !inputError && (
+                <div className="flex flex-col items-center justify-center space-y-4 py-8 border-2 border-dashed border-[#e5e5e5] rounded-[16px] bg-[#fafafa]">
+                  <div className="text-[#9e9e9e]">
+                    <QrCode className="w-12 h-12 opacity-20" aria-hidden="true" />
+                  </div>
+                  <p aria-live="polite" className="px-4 text-[#6b6b6b] text-sm text-center font-medium">
+                    {'hint' in entered ? entered.hint : 'QR Code 會顯示在這裡'}
+                  </p>
+                </div>
+              )
+            )}
+
+            <p className="text-[#6b6b6b] text-xs text-center">
+              QR Code 在你的瀏覽器中產生，內容不會上傳。
+            </p>
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }
