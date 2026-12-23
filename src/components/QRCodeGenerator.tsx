@@ -3,8 +3,11 @@ import QRCode from 'qrcode';
 import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
 import { textFileName, wifiFileName } from '../lib/fileName.ts';
 import { QR_OPTIONS, checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
+import { createSvg } from '../lib/svg.ts';
+import { findTracking } from '../lib/tracking.ts';
 import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
 import ClearableField from './ClearableField.tsx';
+import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import WifiFields from './WifiFields.tsx';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
@@ -73,6 +76,18 @@ function canReadCanvas(): boolean {
   }
 }
 
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  // Some browsers start the download asynchronously; keep the URL alive for a while.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 async function renderPng(content: string): Promise<Blob> {
   const canvas = document.createElement('canvas');
   await QRCode.toCanvas(canvas, content, { ...QR_OPTIONS, width: DOWNLOAD_SIZE });
@@ -84,6 +99,8 @@ async function renderPng(content: string): Promise<Blob> {
 export default function QRCodeGenerator() {
   const [mode, setMode] = useState<Mode>('text');
   const [text, setText] = useState('');
+  // The text before its tracking parameters were removed, until it is edited again.
+  const [textWithTracking, setTextWithTracking] = useState<string | null>(null);
   const [network, setNetwork] = useState(EMPTY_NETWORK);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
@@ -102,9 +119,11 @@ export default function QRCodeGenerator() {
   const wifi = checkWifi(network);
   const wifiContent = 'content' in wifi ? wifi.content : '';
   const content = mode === 'wifi' ? wifiContent : trimInvisible(text);
+  const tracking = mode === 'text' ? findTracking(content) : null;
+  const trackingRemoved = mode === 'text' && textWithTracking !== null;
   const wifiError = mode === 'wifi' && 'error' in wifi ? wifi : null;
   const inputError = wifiError?.error ?? error;
-  const fileName = mode === 'wifi' ? wifiFileName(network.name) : textFileName(content);
+  const fileName = () => (mode === 'wifi' ? wifiFileName(network.name) : textFileName(content));
 
   // Messages about the previous content must not come back when it is typed again.
   useEffect(() => {
@@ -192,17 +211,19 @@ export default function QRCodeGenerator() {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      const url = URL.createObjectURL(readyPng ?? (await renderPng(content)));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      // Some browsers start the download asynchronously; keep the URL alive for a while.
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      saveFile(readyPng ?? (await renderPng(content)), `${fileName()}.png`);
     } catch {
       setActionError({ content, message: '圖片檔產生失敗，請再試一次。' });
+    }
+  };
+
+  const handleDownloadSvg = () => {
+    if (!content || !qrImageUrl) return;
+    setActionError(null);
+    try {
+      saveFile(new Blob([createSvg(content)], { type: 'image/svg+xml' }), `${fileName()}.svg`);
+    } catch {
+      setActionError({ content, message: 'SVG 檔產生失敗，請改用「下載 QR Code」。' });
     }
   };
 
@@ -224,7 +245,7 @@ export default function QRCodeGenerator() {
     setActionError(null);
     try {
       const blob = readyPng ?? (await renderPng(content));
-      const file = new File([blob], fileName, { type: 'image/png' });
+      const file = new File([blob], `${fileName()}.png`, { type: 'image/png' });
       await navigator.share({ files: [file] });
     } catch (e) {
       // Closing the share sheet is not an error, and neither is a second tap while it is
@@ -279,7 +300,10 @@ export default function QRCodeGenerator() {
                 multiline
                 icon={<LinkIcon className="h-5 w-5" aria-hidden="true" />}
                 value={text}
-                onChange={setText}
+                onChange={(value) => {
+                  setText(value);
+                  setTextWithTracking(null);
+                }}
                 placeholder="輸入網址或文字，例如 https://example.com"
                 invalid={!!inputError}
               />
@@ -293,6 +317,7 @@ export default function QRCodeGenerator() {
             <div id="qr-status" role="status" aria-live="polite">
               {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
               {copied && <p className="sr-only">已複製圖片。</p>}
+              {trackingRemoved && <p className="sr-only">已去除追蹤碼。</p>}
               {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
               {isDense && (
                 <p className="mt-3 text-amber-700 text-sm text-center">
@@ -300,6 +325,19 @@ export default function QRCodeGenerator() {
                 </p>
               )}
             </div>
+            {(tracking || trackingRemoved) && (
+              <TrackingNotice
+                names={tracking?.names ?? null}
+                onRemove={() => {
+                  setTextWithTracking(text);
+                  setText(tracking!.cleaned);
+                }}
+                onUndo={() => {
+                  setText(textWithTracking!);
+                  setTextWithTracking(null);
+                }}
+              />
+            )}
           </div>
 
           {qrImageUrl ? (
@@ -369,6 +407,12 @@ export default function QRCodeGenerator() {
                     </button>
                   )}
                 </div>
+                <p className="text-[#6b6b6b] text-sm text-center">
+                  要印海報或招牌？{' '}
+                  <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
+                    下載 SVG 向量檔
+                  </button>
+                </p>
                 {actionError?.content === content && (
                   <p role="alert" className="text-red-600 text-sm text-center">
                     {actionError.message}

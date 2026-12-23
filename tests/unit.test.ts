@@ -12,6 +12,8 @@ import {
   detectInAppBrowser,
   trimInvisible,
 } from '../src/lib/qr.ts';
+import { createSvg } from '../src/lib/svg.ts';
+import { findTracking } from '../src/lib/tracking.ts';
 import { checkWifi } from '../src/lib/wifi.ts';
 
 test('trimInvisible removes blanks and invisible characters around the content only', () => {
@@ -136,7 +138,85 @@ test('file names show what the code is for, without leaking secrets', () => {
     ['...', 'qrcode.png'],
     ['https://[::1]/', 'qrcode-[.png'],
   ];
-  for (const [content, expected] of cases) assert.equal(textFileName(content), expected, content);
-  assert.equal(wifiFileName('小明 咖啡館'), 'qrcode-wifi-小明-咖啡館.png');
-  assert.equal(wifiFileName('///'), 'qrcode-wifi.png');
+  for (const [content, expected] of cases) assert.equal(`${textFileName(content)}.png`, expected, content);
+  assert.equal(`${wifiFileName('小明 咖啡館')}.png`, 'qrcode-wifi-小明-咖啡館.png');
+  assert.equal(`${wifiFileName('///')}.png`, 'qrcode-wifi.png');
+});
+
+test('createSvg fills exactly the dark modules, with a margin of 4', () => {
+  for (const content of ['a', 'https://example.com/a?b=1', '繁體中文 🎉'.repeat(20), 'x'.repeat(MAX_BYTES)]) {
+    const svg = createSvg(content);
+    const { modules } = QRCode.create(content, QR_OPTIONS);
+    const full = modules.size + 8;
+    assert.ok(svg.includes(`viewBox="0 0 ${full} ${full}"`));
+    assert.ok(!svg.includes('stroke'));
+
+    // Even-odd fill: a module is dark if an odd number of vertical edges lie to its left.
+    const path = /evenodd" d="([^"]+)"/.exec(svg)![1];
+    const crossings = Array.from({ length: full }, () => new Uint8Array(full + 1));
+    let [x, y, startX, startY] = [0, 0, 0, 0];
+    const vertical = (to: number) => {
+      for (let row = Math.min(y, to); row < Math.max(y, to); row++) crossings[row][x] ^= 1;
+      y = to;
+    };
+    for (const [, command, a, b] of path.matchAll(/([MHVz])(\d+)?(?: (\d+))?/g)) {
+      if (command === 'M') [x, y, startX, startY] = [+a, +b, +a, +b];
+      else if (command === 'H') x = +a;
+      else if (command === 'V') vertical(+a);
+      else {
+        assert.ok(x === startX || y === startY, 'closing lines must not be diagonal');
+        vertical(startY);
+        x = startX;
+      }
+    }
+    for (let row = 0; row < full; row++) {
+      let dark = 0;
+      for (let column = 0; column < full; column++) {
+        dark ^= crossings[row][column];
+        const [r, c] = [row - 4, column - 4];
+        const inside = r >= 0 && c >= 0 && r < modules.size && c < modules.size;
+        assert.equal(dark, inside ? modules.get(r, c) : 0, `row ${row}, column ${column}`);
+      }
+    }
+  }
+});
+
+test('findTracking removes only tracking parameters and leaves the rest untouched', () => {
+  const cases: [string, string, string[]][] = [
+    ['https://a.com/?fbclid=1', 'https://a.com/', ['fbclid']],
+    ['https://a.com/p?id=5&utm_source=x&UTM_Medium=y&q=%E6%B8%AC+%20a#top', 'https://a.com/p?id=5&q=%E6%B8%AC+%20a#top', ['utm_source', 'utm_medium']],
+    ['https://例子.台灣/路徑?gclid=1&名稱=值', 'https://例子.台灣/路徑?名稱=值', ['gclid']],
+    ['https://youtu.be/abc?si=XYZ&t=30', 'https://youtu.be/abc?t=30', ['si']],
+    ['https://www.youtube.com/watch?v=abc&si=XYZ', 'https://www.youtube.com/watch?v=abc', ['si']],
+    ['https://x.com/a/status/1?s=46&t=abc', 'https://x.com/a/status/1', ['s', 't']],
+    ['https://www.threads.com/@a/post/1?xmt=abc', 'https://www.threads.com/@a/post/1', ['xmt']],
+    ['http://user@a.com:8080?fbclid', 'http://user@a.com:8080', ['fbclid']],
+  ];
+  for (const [input, cleaned, names] of cases) assert.deepEqual(findTracking(input), { cleaned, names }, input);
+});
+
+test('findTracking leaves everything else alone', () => {
+  for (const content of [
+    '',
+    'https://a.com/',
+    'https://a.com/?id=5&source=fbclid',
+    'https://a.com/?s=shoes&t=1&si=2',
+    'https://notyoutube.com/?si=1',
+    'https://a.com/#?utm_source=x',
+    'https://a.com/utm_source=x',
+    'mailto:a@b.com?utm_source=x',
+    '看這裡 https://a.com/?fbclid=1',
+    'https://a.com/?fbclid=1 看這裡',
+    'https://a.com/?fbclid=1\nhttps://b.com/',
+  ]) {
+    assert.equal(findTracking(content), null, content);
+  }
+});
+
+test('findTracking stays fast on huge input', () => {
+  const start = performance.now();
+  findTracking('https://a.com/?' + 'a&'.repeat(1_000_000));
+  findTracking('https://' + '@'.repeat(2_000_000));
+  findTracking('h'.repeat(3_000_000));
+  assert.ok(performance.now() - start < 1500);
 });
