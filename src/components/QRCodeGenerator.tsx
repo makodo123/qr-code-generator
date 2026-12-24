@@ -6,7 +6,7 @@ import { checkContact, type Contact } from '../lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
 import { checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
 import { canReadCanvas, renderCode, renderPng, renderSvg } from '../lib/render.ts';
-import { saveFile } from '../lib/saveFile.ts';
+import { saveFile, savesByShareMenu, shareFile } from '../lib/saveFile.ts';
 import { colorWarning, type CodeStyle } from '../lib/style.ts';
 import { findTracking } from '../lib/tracking.ts';
 import { useStoredStyle } from '../lib/useStoredStyle.ts';
@@ -15,6 +15,7 @@ import BatchActions from './BatchActions.tsx';
 import BatchFields from './BatchFields.tsx';
 import ClearableField from './ClearableField.tsx';
 import ContactFields from './ContactFields.tsx';
+import InstallHint from './InstallHint.tsx';
 import PrintSheet, { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import StyleFields from './StyleFields.tsx';
@@ -91,6 +92,8 @@ export default function QRCodeGenerator() {
   const [copied, setCopied] = useState(false);
   const { style: baseStyle, setStyle, remember, setRemember, rememberFailed } = useStoredStyle();
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
+  // Took too long to prepare, so the user has to tap once more to save it.
+  const [readyFile, setReadyFile] = useState<File | null>(null);
   const [png, setPng] = useState<{ content: string; style: CodeStyle; blob: Blob } | null>(null);
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
@@ -128,6 +131,7 @@ export default function QRCodeGenerator() {
     setActionError(null);
     setCopied(false);
     setPrintJob(null);
+    setReadyFile(null);
   }, [content, style, batchItems]);
 
   useEffect(() => {
@@ -210,7 +214,7 @@ export default function QRCodeGenerator() {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      saveFile(readyPng ?? (await renderPng(content, style)), `${fileName()}.png`);
+      setReadyFile(await saveFile(readyPng ?? (await renderPng(content, style)), `${fileName()}.png`));
     } catch {
       setActionError({ content, message: '圖片檔產生失敗，請再試一次。' });
     }
@@ -220,7 +224,7 @@ export default function QRCodeGenerator() {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      saveFile(await renderSvg(content, style), `${fileName()}.svg`);
+      setReadyFile(await saveFile(await renderSvg(content, style), `${fileName()}.svg`));
     } catch {
       setActionError({ content, message: 'SVG 檔產生失敗，請改用「下載 QR Code」。' });
     }
@@ -269,21 +273,28 @@ export default function QRCodeGenerator() {
     }
   };
 
+  const share = async (file: File) => {
+    try {
+      await shareFile(file);
+      setReadyFile(null);
+    } catch {
+      setActionError({
+        content,
+        message: savesByShareMenu
+          ? '無法開啟分享選單，請改用 Safari 開啟本網站下載。'
+          : '無法開啟分享選單，請改用「下載 QR Code」，或長按圖片儲存。',
+      });
+    }
+  };
+
   const handleShare = async () => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
       const blob = readyPng ?? (await renderPng(content, style));
-      const file = new File([blob], `${fileName()}.png`, { type: 'image/png' });
-      await navigator.share({ files: [file] });
-    } catch (e) {
-      // Closing the share sheet is not an error, and neither is a second tap while it is
-      // still opening (InvalidStateError).
-      if (e instanceof DOMException && ['AbortError', 'InvalidStateError'].includes(e.name)) return;
-      setActionError({
-        content,
-        message: '無法開啟分享選單，請改用「下載 QR Code」，或長按圖片儲存。',
-      });
+      await share(new File([blob], `${fileName()}.png`, { type: 'image/png' }));
+    } catch {
+      setActionError({ content, message: '圖片檔產生失敗，請再試一次。' });
     }
   };
 
@@ -459,6 +470,7 @@ export default function QRCodeGenerator() {
                         items={batchItems}
                         style={baseStyle}
                         onPrint={print}
+                        onFileReady={setReadyFile}
                         onError={(message) => setActionError(message ? { content, message } : null)}
                       />
                     )
@@ -467,11 +479,11 @@ export default function QRCodeGenerator() {
                       <button
                         type="button"
                         onClick={handleDownload}
-                        aria-label="下載 QR Code（PNG 圖檔）"
+                        aria-label={`${savesByShareMenu ? '儲存或分享圖片' : '下載 QR Code'}（PNG 圖檔）`}
                         className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
                       >
                         <Download className="w-4 h-4" aria-hidden="true" />
-                        <span>下載 QR Code</span>
+                        <span>{savesByShareMenu ? '儲存或分享圖片' : '下載 QR Code'}</span>
                       </button>
                       <div className="flex flex-wrap gap-3 empty:hidden">
                         {copySupported && (
@@ -484,7 +496,7 @@ export default function QRCodeGenerator() {
                             <span>{copied ? '已複製' : '複製圖片'}</span>
                           </button>
                         )}
-                        {shareSupported && (
+                        {shareSupported && !savesByShareMenu && (
                           <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
                             <Share2 className="w-4 h-4" aria-hidden="true" />
                             <span>分享或儲存圖片</span>
@@ -524,6 +536,12 @@ export default function QRCodeGenerator() {
                       </p>
                     </>
                   )}
+                  {readyFile && (
+                    <button type="button" onClick={() => share(readyFile)} className={`w-full ${SECONDARY_BUTTON}`}>
+                      <Share2 className="w-4 h-4" aria-hidden="true" />
+                      <span>檔案準備好了，按這裡儲存</span>
+                    </button>
+                  )}
                   {actionError?.content === content && (
                     <p role="alert" className="text-red-600 text-sm text-center">
                       {actionError.message}
@@ -543,6 +561,8 @@ export default function QRCodeGenerator() {
                 </div>
               )
             )}
+
+            <InstallHint inAppBrowser={!!inAppBrowser} />
 
             <p className="text-[#6b6b6b] text-xs text-center">
               QR Code 在你的瀏覽器中產生，內容不會上傳。

@@ -3,7 +3,7 @@ import { zipSync } from 'fflate';
 import { Download } from 'lucide-react';
 import type { BatchItem } from '../lib/batch.ts';
 import { renderCode, renderPng, renderSvg } from '../lib/render.ts';
-import { saveFile } from '../lib/saveFile.ts';
+import { saveFile, savesByShareMenu } from '../lib/saveFile.ts';
 import type { CodeStyle } from '../lib/style.ts';
 import { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
 import { TEXT_BUTTON } from './TrackingNotice.tsx';
@@ -13,6 +13,8 @@ interface BatchActionsProps {
   style: CodeStyle;
   onPrint: (job: PrintJob) => Promise<void>;
   onError: (message: string | null) => void;
+  /** The user has to tap once more to save this file. */
+  onFileReady: (file: File | null) => void;
 }
 
 /** Lets the browser update the page. Unlike setTimeout, not slowed down in background tabs. */
@@ -27,7 +29,7 @@ function nextTask(): Promise<void> {
   });
 }
 
-export default function BatchActions({ items, style, onPrint, onError }: BatchActionsProps) {
+export default function BatchActions({ items, style, onPrint, onError, onFileReady }: BatchActionsProps) {
   const [progress, setProgress] = useState<number | null>(null);
   const currentJob = useRef(0);
   const isBusy = progress !== null;
@@ -48,6 +50,7 @@ export default function BatchActions({ items, style, onPrint, onError }: BatchAc
     if (isBusy) return;
     const job = ++currentJob.current;
     onError(null);
+    onFileReady(null);
     try {
       const results: T[] = [];
       for (const { caption, content } of items) {
@@ -75,7 +78,8 @@ export default function BatchActions({ items, style, onPrint, onError }: BatchAc
         // Without compression, which would block the page for seconds. It would not save much, since
         // most of the data are pictures that are compressed already.
         const zip = zipSync(files, { level: 0 });
-        saveFile(new Blob([zip], { type: 'application/zip' }), `qrcode-批次-${items.length}個.zip`);
+        const name = `qrcode-批次-${items.length}個.zip`;
+        onFileReady(await saveFile(new Blob([zip], { type: 'application/zip' }), name));
       },
       '檔案產生失敗，請減少數量後再試一次。',
     );
@@ -98,7 +102,7 @@ export default function BatchActions({ items, style, onPrint, onError }: BatchAc
       >
         <Download className="w-4 h-4" aria-hidden="true" />
         <span className="tabular-nums">
-          {isBusy ? `產生中… ${progress + 1}／${items.length}` : `下載全部（${items.length} 個，ZIP）`}
+          {isBusy ? `產生中… ${progress + 1}／${items.length}` : `${savesByShareMenu ? '儲存' : '下載'}全部（${items.length} 個，ZIP）`}
         </span>
       </button>
       <p className="text-[#6b6b6b] text-sm text-center">

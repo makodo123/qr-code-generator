@@ -4,11 +4,11 @@
 
 免費、不必註冊，所有內容都在你的瀏覽器中處理，不會上傳。
 
-**線上使用：** https://makodo123.github.io/qr-code-generator/
+**線上使用：** https://makodo123.github.io/qr-code-generator/ （手機可以[安裝成 App](#安裝到手機)）
 
 <img src="docs/screenshot.png" alt="QR Code 產生器畫面" width="360">
 
-*A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download and printing. Built with React, TypeScript and Vite.*
+*A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download and printing. Installable as an app and works offline. Built with React, TypeScript and Vite.*
 
 ## 功能
 
@@ -34,6 +34,12 @@
 - **手機直接存進相簿：** 支援分享功能的裝置會顯示「分享或儲存圖片」按鈕，iPhone 可選「儲存影像」
 - **自動命名：** 下載的檔案以網站、文字開頭、Wi-Fi 名稱或名片姓名命名，例如 `qrcode-example.com.png`；檔名不會包含 Wi-Fi 密碼
 
+### 安裝成 App
+
+- **加到主畫面：** 手機和電腦都可以安裝，像一般 App 一樣開啟，不必經過 App Store 或 Google Play
+- **離線使用：** 安裝後先在有網路時開啟一次，之後沒有網路也能產生、儲存 QR Code
+- **自動更新：** 有網路時開啟，就會使用最新版本
+
 ### 避免出錯
 
 - **長度提醒：**
@@ -54,6 +60,14 @@
 3. 需要的話，點開「自訂顏色、Logo 和文字」調整外觀。
 4. 按「下載 QR Code」存成 PNG。電腦上也可以複製圖片，手機上可以按「分享或儲存圖片」。
 5. 要印出來時，可以直接列印成 A4；要放大印海報或招牌，請改用「下載 SVG 向量檔」。
+
+## 安裝到手機
+
+- **Android（Chrome）：** 按頁面下方的「安裝成 App」，或從瀏覽器選單選「安裝應用程式」／「加到主畫面」。
+- **iPhone、iPad（Safari）：** 按「分享」按鈕，選「加入主畫面」，再按「加入」。找不到分享按鈕時，先按「⋯」。
+- **電腦（Chrome、Edge）：** 按頁面下方的「安裝成 App」。
+
+在 LINE、Facebook 等 App 裡無法安裝，請先改用 Safari 或 Chrome 開啟。
 
 ## 常見問題
 
@@ -102,6 +116,14 @@
 
 **「記住顏色和 Logo」存在哪裡？**
 存在這台裝置的瀏覽器裡，不會上傳。取消勾選就會立刻刪除。使用公用電腦時請不要勾選。
+
+### 安裝成 App
+
+**安裝後和用瀏覽器開啟有什麼不同？**
+功能相同。iPhone 的 App 不能直接下載檔案，所以會改用系統的分享選單，選「儲存影像」或「儲存到檔案」即可。「記住顏色和 Logo」在 iPhone 的 App 和 Safari 裡是分開儲存的，要各勾選一次。
+
+**要怎麼移除？**
+和一般 App 一樣，長按圖示後移除。
 
 ### 遇到問題
 
@@ -162,5 +184,7 @@ npm run dev -- --host
 ## 部署
 
 `.github/workflows/deploy.yml` 會在每次推送時自動做型別檢查、打包和測試。推送到 `master` 時，還會自動部署到 GitHub Pages：https://makodo123.github.io/qr-code-generator/
+
+離線功能在 `src/sw.js`，打包時由 `vite.config.ts` 填入要儲存的檔案清單。開發伺服器不會啟用它，要測試請用 `npm run build` 和 `npm run preview`。
 
 分享連結時的預覽圖是 `public/og-image.png`。如果網站換了網址，請一併更新 `index.html` 裡 `og:` 開頭的標籤，那裡必須使用完整網址。
