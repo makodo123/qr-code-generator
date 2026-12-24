@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
+import { MAX_BATCH, checkBatch } from '../src/lib/batch.ts';
 import { checkContact } from '../src/lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../src/lib/fileName.ts';
 import {
@@ -423,4 +424,88 @@ test('the preview for shared links has a full address and matches the image', ()
     PNG.bitblt(png, part, left, 0, half, png.height, 0, 0);
     assert.equal(jsQR(new Uint8ClampedArray(part.data), half, png.height)?.data, site);
   }
+});
+
+/** [caption, content, file name] of every code, or the message. */
+const batch = (text: string, style = DEFAULT_STYLE) => {
+  const result = checkBatch(text, style);
+  if ('items' in result) return result.items.map(({ caption, content, fileName }) => [caption, content, fileName]);
+  return 'error' in result ? result.error : result.hint;
+};
+
+test('checkBatch reads lists from spreadsheets and typed ones', () => {
+  const table = [
+    ['第 1 桌', 'https://a.com/1', '1-第-1-桌'],
+    ['第 2 桌', 'https://a.com/2', '2-第-2-桌'],
+  ];
+  for (const text of [
+    '第 1 桌\thttps://a.com/1\n第 2 桌\thttps://a.com/2',
+    // Windows line breaks, blank lines and cells, other order, extra column, headings
+    '\n第 1 桌\t\thttps://a.com/1\r\n\t\r\n 第 2 桌 \thttps://a.com/2\t\r\n',
+    'https://a.com/1\t第 1 桌\nhttps://a.com/2\t第 2 桌',
+    '第 1 桌\thttps://a.com/1\t靠窗\n第 2 桌\thttps://a.com/2\t角落',
+    '桌號\t網址\n第 1 桌\thttps://a.com/1\n第 2 桌\thttps://a.com/2',
+    '第 1 桌 https://a.com/1\n第 2 桌：https://a.com/2',
+    '第 1 桌, https://a.com/1\n第 2 桌，https://a.com/2\u200B',
+  ]) {
+    assert.deepEqual(batch(text), table, JSON.stringify(text));
+  }
+});
+
+test('checkBatch never splits an address or a text by mistake', () => {
+  for (const line of [
+    'https://maps.example.com/@25.03,121.56,17z',
+    'https://a.com/?u=https://b.com',
+    'https://a.com/1,https://a.com/2',
+    '小明咖啡館, 台北市',
+    '第1桌https://a.com',
+    'WIFI:T:WPA;S:a;P:b;;',
+  ]) {
+    assert.deepEqual((batch(line) as string[][]).map(([caption, content]) => [caption, content]), [['', line]]);
+  }
+  // Without any address, the second column is the content.
+  assert.deepEqual(batch('A\tB'), [['A', 'B', '1-A']]);
+  // Headings are only left out if everything else has an address.
+  assert.equal((batch('A\tB\nC\tD') as string[][]).length, 2);
+});
+
+test('checkBatch names files in order, without leaking secrets', () => {
+  const names = (text: string) => (batch(text) as string[][]).map(([, , name]) => name);
+  assert.deepEqual(names('https://www.a.com/x?token=secret\nWIFI:T:WPA;S:a;P:secret;;\na/b\thttps://a.com'), ['1-a.com', '2', '3-a-b']);
+  const many = names(Array.from({ length: 12 }, () => 'same\thttps://a.com').join('\n'));
+  assert.deepEqual([many[0], many[11], new Set(many).size], ['01-same', '12-same', 12]);
+});
+
+test('checkBatch stops at problems and says where they are', () => {
+  assert.equal(batch(' \n\t\n'), '每行一個，可以直接從 Excel 貼上');
+  assert.match(batch('a\n\n' + '測'.repeat(778) + '\nb') as string, /^第 3 行：內容太長/);
+  assert.match(batch('字'.repeat(31) + '\thttps://a.com') as string, /^第 1 行：文字太長/);
+  assert.match(batch(['a', 'x'.repeat(2400), 'x'.repeat(2500), 'x'.repeat(2600)].join('\n')) as string, /^第 2 行.*另有 2 行/);
+  const long = 'x'.repeat(1500);
+  assert.equal((batch(long) as string[][]).length, 1);
+  assert.match(batch(long, { ...DEFAULT_STYLE, logo: logo(1, 1) }) as string, /^第 1 行：放 Logo/);
+
+  const lines = (count: number) => Array.from({ length: count }, (_, i) => `t\thttps://a.com/${i}`).join('\n');
+  assert.equal((batch(lines(MAX_BATCH)) as string[][]).length, MAX_BATCH);
+  assert.equal((batch(`A\tB\n${lines(MAX_BATCH)}`) as string[][]).length, MAX_BATCH, 'headings do not count');
+  assert.match(batch(lines(MAX_BATCH + 1)) as string, /一次最多 200 個/);
+});
+
+test('checkBatch warns about typical copying mistakes', () => {
+  const warnings = (text: string) => {
+    const result = checkBatch(text);
+    return 'warnings' in result ? result.warnings : null;
+  };
+  assert.deepEqual(warnings('A\thttps://a.com/1\nB\thttps://a.com/2'), []);
+  assert.deepEqual(warnings('只有\n文字'), []);
+  assert.deepEqual(warnings('第 1 桌\nhttps://a.com/1\n第 2 桌\nhttps://a.com/2'), ['第 1 行沒有網址，掃描後只會看到文字。（另有 1 行也是）']);
+  assert.deepEqual(warnings('A\thttps://a.com/1\nB\thttps://a.com/1'), ['第 2 行和第 1 行的內容相同。']);
+});
+
+test('checkBatch stays fast on huge input', () => {
+  const start = performance.now();
+  for (const text of ['a\n'.repeat(1_000_000), 'a '.repeat(1_500_000), ' '.repeat(3_000_000), '\t'.repeat(1_000_000) + 'a', ('a '.repeat(2990) + '\n').repeat(200)]) {
+    checkBatch(text);
+  }
+  assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`);
 });

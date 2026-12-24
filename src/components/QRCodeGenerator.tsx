@@ -1,33 +1,33 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { checkBatch } from '../lib/batch.ts';
 import { checkContact, type Contact } from '../lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
 import { checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
-import { canReadCanvas, renderCaption, renderCode, renderPng } from '../lib/render.ts';
+import { canReadCanvas, renderCode, renderPng, renderSvg } from '../lib/render.ts';
+import { saveFile } from '../lib/saveFile.ts';
 import { colorWarning, type CodeStyle } from '../lib/style.ts';
-import { createSvg, svgColor } from '../lib/svg.ts';
 import { findTracking } from '../lib/tracking.ts';
 import { useStoredStyle } from '../lib/useStoredStyle.ts';
 import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
+import BatchActions from './BatchActions.tsx';
+import BatchFields from './BatchFields.tsx';
 import ClearableField from './ClearableField.tsx';
 import ContactFields from './ContactFields.tsx';
-import PrintSheet, { type PrintJob } from './PrintSheet.tsx';
+import PrintSheet, { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import StyleFields from './StyleFields.tsx';
 import WifiFields from './WifiFields.tsx';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
 const PREVIEW_SIZE = 600;
-// Sharp on a full page (about 350 dpi).
-const PRINT_SIZE = 2048;
-// The text in SVG files is a picture, so make it large enough for a poster.
-const SVG_CAPTION_SIZE = 4096;
 
 const MODES = [
   { value: 'text', label: '網址或文字', captionExample: '例如 掃我看菜單' },
   { value: 'wifi', label: 'Wi-Fi', captionExample: '例如 免費 Wi-Fi' },
   { value: 'contact', label: '電子名片', captionExample: '例如 掃描加入聯絡人' },
+  { value: 'batch', label: '批次', captionExample: '用於沒有填文字的行' },
 ] as const;
 type Mode = (typeof MODES)[number]['value'];
 
@@ -71,18 +71,6 @@ function canCopyImages(): boolean {
   );
 }
 
-function saveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  // Some browsers start the download asynchronously; keep the URL alive for a while.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 export default function QRCodeGenerator() {
   const [mode, setMode] = useState<Mode>('text');
   const [text, setText] = useState('');
@@ -90,6 +78,7 @@ export default function QRCodeGenerator() {
   const [textWithTracking, setTextWithTracking] = useState<string | null>(null);
   const [network, setNetwork] = useState(EMPTY_NETWORK);
   const [contact, setContact] = useState(EMPTY_CONTACT);
+  const [batchText, setBatchText] = useState('');
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
   // A failed download/copy/share. Tied to the content it happened for, because it can still arrive
@@ -100,20 +89,30 @@ export default function QRCodeGenerator() {
   const [shareSupported] = useState(canShareFiles);
   const [copySupported] = useState(canCopyImages);
   const [copied, setCopied] = useState(false);
-  const { style, setStyle, remember, setRemember, rememberFailed } = useStoredStyle();
+  const { style: baseStyle, setStyle, remember, setRemember, rememberFailed } = useStoredStyle();
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
   const [png, setPng] = useState<{ content: string; style: CodeStyle; blob: Blob } | null>(null);
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
-  const entered =
-    mode === 'wifi'
-      ? checkWifi(network)
-      : mode === 'contact'
-        ? checkContact(contact)
-        : // Leading/trailing blanks are almost always accidental (e.g. from copy & paste)
-          // and stop scanners from recognising a URL.
-          { content: trimInvisible(text) };
+  const batch = useMemo(
+    () => (mode === 'batch' ? checkBatch(batchText, baseStyle) : null),
+    // Of the style, only the logo changes how much fits into a code.
+    [mode, batchText, baseStyle.logo],
+  );
+  const list = batch && 'items' in batch ? batch : null;
+  const batchItems = list?.items ?? null;
+  const wifi = mode === 'wifi' ? checkWifi(network) : null;
+  const card = mode === 'contact' ? checkContact(contact) : null;
+  // Leading/trailing blanks are almost always accidental (e.g. from copy & paste)
+  // and stop scanners from recognising a URL.
+  const entered = batch ?? wifi ?? card ?? { content: trimInvisible(text) };
   const content = 'content' in entered ? entered.content : '';
+  // The preview shows the first code of a list, with its own text.
+  const firstCaption = batchItems?.[0].caption;
+  const style = useMemo(
+    () => (firstCaption ? { ...baseStyle, caption: firstCaption } : baseStyle),
+    [baseStyle, firstCaption],
+  );
   const tracking = mode === 'text' ? findTracking(content) : null;
   const trackingRemoved = mode === 'text' && textWithTracking !== null;
   const colorProblem = qrImageUrl ? colorWarning(style) : null;
@@ -129,7 +128,7 @@ export default function QRCodeGenerator() {
     setActionError(null);
     setCopied(false);
     setPrintJob(null);
-  }, [content, style]);
+  }, [content, style, batchItems]);
 
   useEffect(() => {
     if (!copied) return;
@@ -221,28 +220,37 @@ export default function QRCodeGenerator() {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      const text = style.caption.trim();
-      const canvas = text && (await renderCaption(text, svgColor(style.dark), SVG_CAPTION_SIZE));
-      const caption = canvas
-        ? { dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height }
-        : null;
-      const svg = createSvg(content, style, caption);
-      saveFile(new Blob([svg], { type: 'image/svg+xml' }), `${fileName()}.svg`);
+      saveFile(await renderSvg(content, style), `${fileName()}.svg`);
     } catch {
       setActionError({ content, message: 'SVG 檔產生失敗，請改用「下載 QR Code」。' });
     }
   };
 
-  const handlePrint = async (copies: PrintJob['copies']) => {
+  const print = async (job: PrintJob) => {
+    // The sheet stays in place afterwards: phones return from print() before they print.
+    flushSync(() => setPrintJob(job));
+    const images = document.querySelectorAll<HTMLImageElement>('#print-sheet img');
+    // Not decode(), which would unpack all pictures of a long list at the same time.
+    await Promise.all(
+      Array.from(
+        images,
+        (image) =>
+          image.complete ||
+          new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = reject;
+          }),
+      ),
+    );
+    window.print();
+  };
+
+  const handlePrint = async (perPage: PrintJob['perPage']) => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
-      const imageUrl = (await renderCode(content, style, PRINT_SIZE)).toDataURL();
-      // The sheet stays in place afterwards: phones return from print() before they print.
-      flushSync(() => setPrintJob({ imageUrl, copies }));
-      const images = document.querySelectorAll<HTMLImageElement>('#print-sheet img');
-      await Promise.all(Array.from(images, (image) => image.decode()));
-      window.print();
+      const imageUrl = (await renderCode(content, style, PRINT_SIZE[perPage])).toDataURL();
+      await print({ imageUrls: Array(perPage).fill(imageUrl), perPage });
     } catch {
       setActionError({ content, message: '無法列印，請先「下載 QR Code」再列印圖片。' });
     }
@@ -322,7 +330,7 @@ export default function QRCodeGenerator() {
                   id="qr-input"
                   label="網址或文字"
                   labelHidden
-                  multiline
+                  rows={3}
                   icon={<LinkIcon className="h-5 w-5" aria-hidden="true" />}
                   value={text}
                   onChange={(value) => {
@@ -336,10 +344,18 @@ export default function QRCodeGenerator() {
                 <WifiFields
                   network={network}
                   onChange={setNetwork}
-                  invalidField={'field' in entered ? entered.field : null}
+                  invalidField={wifi && 'field' in wifi ? wifi.field : null}
                 />
-              ) : (
+              ) : mode === 'contact' ? (
                 <ContactFields contact={contact} onChange={setContact} />
+              ) : (
+                <BatchFields
+                  text={batchText}
+                  onChange={setBatchText}
+                  invalid={!!inputError}
+                  items={batchItems}
+                  skippedHeader={!!list?.skippedHeader}
+                />
               )}
               <div id="qr-status" role="status" aria-live="polite">
                 {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
@@ -349,7 +365,12 @@ export default function QRCodeGenerator() {
                 {colorProblem && (
                   <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
                 )}
-                {isDense && (
+                {list?.warnings.map((warning) => (
+                  <p key={warning} className="mt-3 text-amber-700 text-sm text-center">
+                    {warning}
+                  </p>
+                ))}
+                {(isDense || list?.hasDense) && (
                   <p className="mt-3 text-amber-700 text-sm text-center">
                     內容較長，QR Code 會很密集、比較難掃描。建議縮短內容（例如改用短網址），列印時也請印大一點。
                   </p>
@@ -369,7 +390,7 @@ export default function QRCodeGenerator() {
                 />
               )}
               <StyleFields
-                style={style}
+                style={baseStyle}
                 onChange={setStyle}
                 captionExample={MODES.find(({ value }) => value === mode)!.captionExample}
                 remember={remember}
@@ -401,13 +422,23 @@ export default function QRCodeGenerator() {
                   <p className="text-[#6b6b6b] text-sm text-center">用手機相機掃描就能加入聯絡人。</p>
                 )}
 
+                {batchItems && batchItems.length > 1 && (
+                  <p className="text-[#6b6b6b] text-sm text-center">這是第 1 個的預覽，其他的樣式相同。</p>
+                )}
+
                 {inAppBrowser && (
                   <div className="w-full flex gap-2 rounded-[12px] bg-[#f5f5f5] p-3 text-sm text-[#333333]">
                     <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
                     <p>
-                      在 {inAppBrowser} 的內建瀏覽器中，下載按鈕可能沒有反應。請
-                      <strong className="font-semibold">長按上方的 QR Code 圖片</strong>
-                      來儲存，或改用 Safari、Chrome 開啟本頁。
+                      {batchItems ? (
+                        `在 ${inAppBrowser} 的內建瀏覽器中無法下載整批檔案，請改用 Safari、Chrome 開啟本頁。`
+                      ) : (
+                        <>
+                          在 {inAppBrowser} 的內建瀏覽器中，下載按鈕可能沒有反應。請
+                          <strong className="font-semibold">長按上方的 QR Code 圖片</strong>
+                          來儲存，或改用 Safari、Chrome 開啟本頁。
+                        </>
+                      )}
                       {inAppBrowser === 'LINE' && (
                         <>
                           {' '}
@@ -422,64 +453,77 @@ export default function QRCodeGenerator() {
                 )}
 
                 <div className="w-full space-y-3">
-                  <button
-                    type="button"
-                    onClick={handleDownload}
-                    aria-label="下載 QR Code（PNG 圖檔）"
-                    className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
-                  >
-                    <Download className="w-4 h-4" aria-hidden="true" />
-                    <span>下載 QR Code</span>
-                  </button>
-                  <div className="flex flex-wrap gap-3 empty:hidden">
-                    {copySupported && (
-                      <button type="button" onClick={handleCopy} className={SECONDARY_BUTTON}>
-                        {copied ? (
-                          <Check className="w-4 h-4" aria-hidden="true" />
-                        ) : (
-                          <Copy className="w-4 h-4" aria-hidden="true" />
+                  {batchItems ? (
+                    !inAppBrowser && (
+                      <BatchActions
+                        items={batchItems}
+                        style={baseStyle}
+                        onPrint={print}
+                        onError={(message) => setActionError(message ? { content, message } : null)}
+                      />
+                    )
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleDownload}
+                        aria-label="下載 QR Code（PNG 圖檔）"
+                        className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
+                      >
+                        <Download className="w-4 h-4" aria-hidden="true" />
+                        <span>下載 QR Code</span>
+                      </button>
+                      <div className="flex flex-wrap gap-3 empty:hidden">
+                        {copySupported && (
+                          <button type="button" onClick={handleCopy} className={SECONDARY_BUTTON}>
+                            {copied ? (
+                              <Check className="w-4 h-4" aria-hidden="true" />
+                            ) : (
+                              <Copy className="w-4 h-4" aria-hidden="true" />
+                            )}
+                            <span>{copied ? '已複製' : '複製圖片'}</span>
+                          </button>
                         )}
-                        <span>{copied ? '已複製' : '複製圖片'}</span>
-                      </button>
-                    )}
-                    {shareSupported && (
-                      <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
-                        <Share2 className="w-4 h-4" aria-hidden="true" />
-                        <span>分享或儲存圖片</span>
-                      </button>
-                    )}
-                  </div>
-                  {!inAppBrowser && (
-                    // The browsers inside other apps cannot print.
-                    <p className="text-[#6b6b6b] text-sm text-center">
-                      直接列印 A4：
-                      <button
-                        type="button"
-                        onClick={() => handlePrint(1)}
-                        aria-label="列印，整頁一個"
-                        className={TEXT_BUTTON}
-                      >
-                        整頁一個
-                      </button>
-                      <span className="mx-2" aria-hidden="true">
-                        ·
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handlePrint(4)}
-                        aria-label="列印，一頁四個"
-                        className={TEXT_BUTTON}
-                      >
-                        一頁四個
-                      </button>
-                    </p>
+                        {shareSupported && (
+                          <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
+                            <Share2 className="w-4 h-4" aria-hidden="true" />
+                            <span>分享或儲存圖片</span>
+                          </button>
+                        )}
+                      </div>
+                      {!inAppBrowser && (
+                        // The browsers inside other apps cannot print.
+                        <p className="text-[#6b6b6b] text-sm text-center">
+                          直接列印 A4：
+                          <button
+                            type="button"
+                            onClick={() => handlePrint(1)}
+                            aria-label="列印，整頁一個"
+                            className={TEXT_BUTTON}
+                          >
+                            整頁一個
+                          </button>
+                          <span className="mx-2" aria-hidden="true">
+                            ·
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handlePrint(4)}
+                            aria-label="列印，一頁四個"
+                            className={TEXT_BUTTON}
+                          >
+                            一頁四個
+                          </button>
+                        </p>
+                      )}
+                      <p className="text-[#6b6b6b] text-sm text-center">
+                        要印海報或招牌？{' '}
+                        <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
+                          下載 SVG 向量檔
+                        </button>
+                      </p>
+                    </>
                   )}
-                  <p className="text-[#6b6b6b] text-sm text-center">
-                    要印海報或招牌？{' '}
-                    <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
-                      下載 SVG 向量檔
-                    </button>
-                  </p>
                   {actionError?.content === content && (
                     <p role="alert" className="text-red-600 text-sm text-center">
                       {actionError.message}

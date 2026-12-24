@@ -10,7 +10,8 @@ interface ClearableFieldProps {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
-  multiline?: boolean;
+  /** Lines of a multi-line field. Without, the field has a single line. */
+  rows?: number;
   autoComplete?: string;
   /** Which keyboard phones show. */
   inputMode?: 'tel' | 'email' | 'url';
@@ -26,7 +27,7 @@ export default function ClearableField({
   value,
   onChange,
   placeholder,
-  multiline = false,
+  rows,
   autoComplete = 'off',
   inputMode,
   maxLength,
@@ -60,11 +61,11 @@ export default function ClearableField({
         <div className="absolute top-3.5 left-0 pl-4 flex items-center pointer-events-none text-[#9e9e9e]">
           {icon}
         </div>
-        {multiline ? (
+        {rows ? (
           <textarea
             {...props}
             ref={field as RefObject<HTMLTextAreaElement>}
-            rows={3}
+            rows={rows}
             className={`${props.className} resize-y`}
           />
         ) : (

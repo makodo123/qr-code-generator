@@ -16,6 +16,9 @@ export interface CodeStyle {
   caption: string;
 }
 
+/** Characters. More would get too small to read. */
+export const MAX_CAPTION = 30;
+
 export const DEFAULT_STYLE: CodeStyle = { dark: '#1a1a1a', light: '#ffffff', logo: null, caption: '' };
 
 // Below this contrast ratio, scanners start to fail in poor light.
