@@ -4,8 +4,9 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
-// Only the site's own files may load, and scripts cannot connect anywhere, so what the user types
-// stays in the browser even if a dependency misbehaves. "data:" is for the QR code preview.
+// Only the site's own files may load, and scripts cannot send requests to other sites. That stops
+// the usual ways to leak what the user types, should a dependency misbehave. No policy can stop
+// all of them: a script could still open another page. "data:" is for the QR code preview.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "script-src 'self'",
