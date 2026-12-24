@@ -105,36 +105,38 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
           {isBusy ? `產生中… ${progress + 1}／${items.length}` : `${savesByShareMenu ? '儲存' : '下載'}全部（${items.length} 個，ZIP）`}
         </span>
       </button>
-      <p className="text-[#6b6b6b] text-sm text-center">
-        直接列印 A4：
-        <button
-          type="button"
-          onClick={() => print(1)}
-          aria-disabled={isBusy}
-          aria-label="列印全部，每頁一個"
-          className={TEXT_BUTTON}
-        >
-          每頁一個
-        </button>
-        <span className="mx-2" aria-hidden="true">
-          ·
-        </span>
-        <button
-          type="button"
-          onClick={() => print(4)}
-          aria-disabled={isBusy}
-          aria-label="列印全部，一頁四個"
-          className={TEXT_BUTTON}
-        >
-          一頁四個
-        </button>
-      </p>
-      <p className="text-[#6b6b6b] text-sm text-center">
-        要印海報或招牌？{' '}
-        <button type="button" onClick={() => downloadZip('svg')} aria-disabled={isBusy} className={TEXT_BUTTON}>
-          下載全部 SVG
-        </button>
-      </p>
+      <div className="space-y-2 pointer-coarse:space-y-0">
+        <p className="text-[#6b6b6b] text-sm text-center">
+          直接列印 A4：
+          <button
+            type="button"
+            onClick={() => print(1)}
+            aria-disabled={isBusy}
+            aria-label="列印全部，每頁一個"
+            className={TEXT_BUTTON}
+          >
+            每頁一個
+          </button>
+          <span className="mx-2" aria-hidden="true">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={() => print(4)}
+            aria-disabled={isBusy}
+            aria-label="列印全部，一頁四個"
+            className={TEXT_BUTTON}
+          >
+            一頁四個
+          </button>
+        </p>
+        <p className="text-[#6b6b6b] text-sm text-center">
+          要印海報或招牌？{' '}
+          <button type="button" onClick={() => downloadZip('svg')} aria-disabled={isBusy} className={TEXT_BUTTON}>
+            下載全部 SVG
+          </button>
+        </p>
+      </div>
     </div>
   );
 }

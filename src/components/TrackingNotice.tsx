@@ -1,5 +1,6 @@
+// At least 44 x 44 pixels on touch screens, so that fingers do not miss it.
 export const TEXT_BUTTON =
-  'py-1 font-medium text-[#1a1a1a] underline underline-offset-2 hover:no-underline rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]';
+  'inline-flex items-center py-1 pointer-coarse:min-h-11 pointer-coarse:min-w-11 font-medium text-[#1a1a1a] underline underline-offset-2 hover:no-underline rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]';
 
 interface TrackingNoticeProps {
   /** The tracking parameters in the address, or null once they have been removed. */

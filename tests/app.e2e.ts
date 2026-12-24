@@ -902,3 +902,87 @@ test.describe('on an iPhone', () => {
     await expect(ready).toHaveCount(0);
   });
 });
+
+const position = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!;
+
+test.describe('layout on a computer', () => {
+  test.use({ viewport: { width: 1366, height: 768 } });
+
+  test('the code and its buttons are next to the fields and stay in view', async ({ page }) => {
+    await page.goto('');
+    await contactMode(page).click();
+    const title = page.getByRole('heading', { level: 1 });
+    const before = await position(title);
+    await contactField(page, '姓名').fill('王小明');
+    await contactField(page, '手機').fill('0912345678');
+    await expect(qrImage(page)).toBeInViewport({ ratio: 1 });
+    await expect(downloadButton(page)).toBeInViewport({ ratio: 1 });
+    // Nothing jumps when the code appears.
+    expect((await position(title)).y).toBe(before.y);
+    const field = await position(contactField(page, '姓名'));
+    expect((await position(qrImage(page))).x).toBeGreaterThan(field.x + field.width);
+
+    await page.getByRole('button', { name: /更多欄位/ }).click();
+    await styleSummary(page).click();
+    await page.getByRole('checkbox', { name: /記住/ }).scrollIntoViewIfNeeded();
+    await expect(qrImage(page)).toBeInViewport({ ratio: 1 });
+    await expect(downloadButton(page)).toBeInViewport({ ratio: 1 });
+  });
+
+  test('turning a tablet keeps the open panel', async ({ page }) => {
+    await page.goto('');
+    await styleSummary(page).click();
+    await caption(page).fill('abc');
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await expect(caption(page)).toBeVisible();
+    await expect(caption(page)).toHaveValue('abc');
+  });
+});
+
+test.describe('layout on a phone', () => {
+  // The space that Safari leaves for the page on an iPhone 15
+  test.use({ viewport: { width: 393, height: 659 }, hasTouch: true, isMobile: true });
+
+  test('the download button is visible without scrolling', async ({ page }) => {
+    await page.goto('');
+    await input(page).fill('https://example.com/menu');
+    await expect(downloadButton(page)).toBeInViewport({ ratio: 1 });
+  });
+
+  test('the style panel is right below the code, and stays when the code disappears', async ({ page }) => {
+    await page.goto('');
+    await input(page).fill('a'.repeat(1500));
+    await styleSummary(page).click();
+    const code = await position(qrImage(page));
+    const colour = await position(page.getByLabel('圖案顏色'));
+    expect(colour.y).toBeGreaterThan(code.y + code.height);
+    expect(colour.y - (code.y + code.height)).toBeLessThan(150);
+    expect((await position(downloadButton(page))).y).toBeGreaterThan(colour.y);
+    // Too long next to a logo: the panel must stay open to remove it again.
+    await logoInput(page).setInputFiles(pngFile(50, 50, [0, 0, 0]));
+    await expect(qrImage(page)).toHaveCount(0);
+    await page.getByRole('button', { name: '移除 Logo' }).click();
+    await expect(qrImage(page)).toBeVisible();
+    await expect(page.getByLabel('圖案顏色')).toBeVisible();
+  });
+
+  test('buttons are large enough for fingers', async ({ page }) => {
+    await page.goto('');
+    await input(page).fill('https://example.com/?fbclid=1');
+    await styleSummary(page).click();
+    await logoInput(page).setInputFiles(pngFile(50, 50, [0, 0, 0]));
+    await expect(page.getByRole('button', { name: '移除 Logo' })).toBeVisible();
+    const check = async () => {
+      // The file input itself is hidden, its label is what people tap.
+      const targets = page.locator('button, summary, label:has(input[type=file])');
+      for (const target of await targets.all()) {
+        const { width, height } = await position(target);
+        expect(Math.min(width, height), (await target.textContent()) || 'clear button').toBeGreaterThanOrEqual(44);
+      }
+    };
+    await check();
+    await page.getByRole('button', { name: '去除追蹤碼' }).click();
+    await expect(page.getByRole('button', { name: '復原' })).toBeVisible();
+    await check();
+  });
+});
