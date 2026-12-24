@@ -12,6 +12,8 @@ interface StyleFieldsProps {
   remember: boolean;
   onRememberChange: (remember: boolean) => void;
   rememberFailed: boolean;
+  isOpen: boolean;
+  onToggle: (isOpen: boolean) => void;
 }
 
 export default function StyleFields({
@@ -21,6 +23,8 @@ export default function StyleFields({
   remember,
   onRememberChange,
   rememberFailed,
+  isOpen,
+  onToggle,
 }: StyleFieldsProps) {
   const [logoError, setLogoError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -47,7 +51,7 @@ export default function StyleFields({
   };
 
   const colorField = (label: string, key: 'dark' | 'light') => (
-    <label className="flex items-center gap-2 py-1 cursor-pointer">
+    <label className="flex items-center gap-2 py-1 pointer-coarse:min-h-11 cursor-pointer">
       <input
         type="color"
         value={style[key]}
@@ -62,8 +66,8 @@ export default function StyleFields({
   );
 
   return (
-    <details className="group mt-4 text-sm">
-      <summary className="flex items-center gap-1 py-1 w-fit font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]">
+    <details className="group text-sm" open={isOpen} onToggle={(e) => onToggle(e.currentTarget.open)}>
+      <summary className="flex items-center gap-1 py-1 pointer-coarse:min-h-11 w-fit font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]">
         <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" aria-hidden="true" />
         自訂顏色、Logo 和文字
       </summary>
@@ -86,7 +90,7 @@ export default function StyleFields({
               }}
               className="peer sr-only"
             />
-            <span className="flex items-center gap-2 px-3 py-2 rounded-[8px] border border-[#8c8c8c] bg-white font-medium hover:bg-[#fafafa] peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a]">
+            <span className="flex items-center gap-2 px-3 py-2 pointer-coarse:min-h-11 rounded-[8px] border border-[#8c8c8c] bg-white font-medium hover:bg-[#fafafa] peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a]">
               {style.logo && (
                 <img src={style.logo.dataUrl} alt="目前的 Logo" className="w-6 h-6 object-contain" />
               )}
@@ -123,7 +127,7 @@ export default function StyleFields({
           maxLength={MAX_CAPTION}
           invalid={false}
         />
-        <label className="flex items-center gap-2 py-1 cursor-pointer">
+        <label className="flex items-center gap-2 py-1 pointer-coarse:min-h-11 cursor-pointer">
           <input
             type="checkbox"
             checked={remember}

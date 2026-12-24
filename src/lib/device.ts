@@ -47,3 +47,16 @@ export function useInstall(): (() => void) | null {
     event.prompt().catch(() => {});
   };
 }
+
+// The same width as "lg" in Tailwind, where the page gets two columns.
+const wideScreen = window.matchMedia('(min-width: 64rem)');
+
+export function useIsWide(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      wideScreen.addEventListener('change', listener);
+      return () => wideScreen.removeEventListener('change', listener);
+    },
+    () => wideScreen.matches,
+  );
+}

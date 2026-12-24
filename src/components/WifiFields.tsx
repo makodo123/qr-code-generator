@@ -10,7 +10,7 @@ interface WifiFieldsProps {
 
 export default function WifiFields({ network, onChange, invalidField }: WifiFieldsProps) {
   const checkbox = (label: string, key: 'open' | 'hidden') => (
-    <label className="flex items-center gap-2 py-1.5 text-sm cursor-pointer">
+    <label className="flex items-center gap-2 py-1.5 pointer-coarse:min-h-11 text-sm cursor-pointer">
       <input
         type="checkbox"
         checked={network[key]}

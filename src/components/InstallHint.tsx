@@ -23,7 +23,7 @@ export default function InstallHint({ inAppBrowser }: { inAppBrowser: boolean })
   if (!isIos) return null;
   return (
     <details className="group text-sm text-[#6b6b6b]">
-      <summary className="flex items-center justify-center gap-1 py-1 w-fit mx-auto font-medium text-[#1a1a1a] cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]">
+      <summary className="flex items-center justify-center gap-1 py-1 pointer-coarse:min-h-11 w-fit mx-auto font-medium text-[#1a1a1a] cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]">
         <Smartphone className="w-4 h-4" aria-hidden="true" />
         安裝成 App
         <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" aria-hidden="true" />

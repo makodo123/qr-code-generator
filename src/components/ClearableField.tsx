@@ -80,7 +80,7 @@ export default function ClearableField({
               field.current?.focus();
             }}
             aria-label={`清除${label}`}
-            className="absolute top-2 right-4 p-2 rounded-full text-[#6b6b6b] hover:bg-[#f5f5f5] hover:text-[#1a1a1a] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]"
+            className="absolute top-2 right-4 p-2 pointer-coarse:top-[3px] pointer-coarse:right-[11px] pointer-coarse:p-[13px] rounded-full text-[#6b6b6b] hover:bg-[#f5f5f5] hover:text-[#1a1a1a] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]"
           >
             <X className="w-[18px] h-[18px]" aria-hidden="true" />
           </button>
