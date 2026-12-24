@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, Type } from 'lucide-react';
 import { LOGO_TYPES, loadLogo } from '../lib/loadLogo.ts';
-import { DEFAULT_STYLE, type CodeStyle } from '../lib/style.ts';
+import { DEFAULT_STYLE, MAX_CAPTION, type CodeStyle } from '../lib/style.ts';
 import ClearableField from './ClearableField.tsx';
 import { TEXT_BUTTON } from './TrackingNotice.tsx';
 
@@ -120,7 +120,7 @@ export default function StyleFields({
           value={style.caption}
           onChange={(caption) => onChange((current) => ({ ...current, caption }))}
           placeholder={captionExample}
-          maxLength={30}
+          maxLength={MAX_CAPTION}
           invalid={false}
         />
         <label className="flex items-center gap-2 py-1 cursor-pointer">

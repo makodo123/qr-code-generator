@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { unzipSync } from 'fflate';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 
@@ -661,4 +662,110 @@ test('remembering the style: problems with the storage are explained and break n
   await expect(page.getByRole('alert')).toContainText('無法記住');
   await expect(remember).not.toBeChecked();
   expect(decode((await download(page)).data)).toBe('abc');
+});
+
+const batchMode = (page: Page) => page.getByText('批次', { exact: true });
+const batchInput = (page: Page) => page.getByRole('textbox', { name: '每行一個 QR Code' });
+const batchButton = (page: Page) => page.getByRole('button', { name: /下載全部（|產生中/ });
+const tables = (count: number) =>
+  Array.from({ length: count }, (_, i) => `第 ${i + 1} 桌\thttps://example.com/table/${i + 1}`).join('\n');
+
+test('batch: a list from a spreadsheet becomes a ZIP file with every code', async ({ page }) => {
+  await page.goto('');
+  await batchMode(page).click();
+  await expect(page.getByText('每行一個，可以直接從 Excel 貼上')).toBeVisible();
+  await batchInput(page).fill(`桌號\t網址\n${tables(12)}`);
+  await expect(page.getByText('共 12 個（第一行是標題，已略過）')).toBeVisible();
+  await expect(page.getByRole('list', { name: '批次清單' }).getByRole('listitem')).toHaveCount(12);
+  await styleSummary(page).click();
+  await page.getByLabel('圖案顏色').fill('#1e3a8a');
+
+  const zip = await download(page, batchButton(page));
+  expect(zip.name).toBe('qrcode-批次-12個.zip');
+  const files = unzipSync(zip.data);
+  expect(Object.keys(files)).toEqual(Array.from({ length: 12 }, (_, i) => `${`${i + 1}`.padStart(2, '0')}-第-${i + 1}-桌.png`));
+  for (const [i, file] of Object.values(files).entries()) {
+    const png = Buffer.from(file);
+    expect(decode(png)).toBe(`https://example.com/table/${i + 1}`);
+    expect(pixel(png, 0.1, 0.065)).toEqual([0x1e, 0x3a, 0x8a]);
+    // Its own text below the code
+    expect(PNG.sync.read(png).height).toBeGreaterThan(1100);
+  }
+
+  const svgs = unzipSync((await download(page, page.getByRole('button', { name: '下載全部 SVG' }))).data);
+  expect(Object.keys(svgs)[11]).toBe('12-第-12-桌.svg');
+  expect(Buffer.from(svgs['12-第-12-桌.svg']).toString()).toMatch(/^<svg .*#1e3a8a.*<image .*<\/svg>\n$/s);
+});
+
+test('batch: prints different codes, page by page', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.documentElement.setAttribute('data-printed', '');
+  });
+  await page.goto('');
+  await batchMode(page).click();
+  await batchInput(page).fill(tables(6));
+  for (const [name, pages] of [['列印全部，一頁四個', 2], ['列印全部，每頁一個', 6]] as const) {
+    await page.getByRole('button', { name }).click();
+    await expect(page.locator('html[data-printed]')).toBeAttached();
+    await page.evaluate(() => document.documentElement.removeAttribute('data-printed'));
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('main')).toBeHidden();
+    const codes = await page.locator('#print-sheet img').all();
+    expect(codes).toHaveLength(6);
+    for (const [i, code] of codes.entries()) expect(decode(await code.screenshot())).toBe(`https://example.com/table/${i + 1}`);
+    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
+    expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(pages);
+    await page.emulateMedia({ media: 'screen' });
+  }
+  // A changed list needs new pages, even if the first code is the same.
+  await batchInput(page).fill(tables(5));
+  await expect(page.locator('#print-sheet')).toHaveCount(0);
+});
+
+test('batch: shows the progress, and editing stops the work', async ({ page }) => {
+  await page.goto('');
+  await batchMode(page).click();
+  await batchInput(page).fill(tables(200));
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  await batchButton(page).click();
+  await expect(batchButton(page)).toHaveText(/產生中… \d+／200/);
+  await batchInput(page).fill(tables(3));
+  await expect(batchButton(page)).toHaveText('下載全部（3 個，ZIP）');
+  await page.waitForTimeout(500);
+  expect(downloads).toBe(0);
+  expect(Object.keys(unzipSync((await download(page, batchButton(page))).data))).toHaveLength(3);
+  expect(downloads).toBe(1);
+});
+
+test('batch: problems are explained and nothing incomplete can be downloaded', async ({ page }) => {
+  await page.goto('');
+  await batchMode(page).click();
+  await batchInput(page).fill(`${tables(2)}\n${'測'.repeat(800)}`);
+  await expect(page.getByRole('status')).toContainText('第 3 行：內容太長');
+  await expect(batchButton(page)).toHaveCount(0);
+  await batchInput(page).fill(`${tables(2)}\n第 3 桌\thttps://example.com/table/1`);
+  await expect(page.getByRole('status')).toContainText('第 3 行和第 1 行的內容相同');
+  await expect(batchButton(page)).toBeVisible();
+
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toBlob = function (callback) {
+      callback(null);
+    };
+  });
+  await batchButton(page).click();
+  await expect(page.getByRole('alert')).toContainText('檔案產生失敗');
+  await expect(batchButton(page)).toHaveText(/下載全部/);
+});
+
+test.describe('batch in LINE', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari Line/14.0.0' });
+  test('says that another browser is needed', async ({ page }) => {
+    await page.goto('');
+    await batchMode(page).click();
+    await batchInput(page).fill(tables(2));
+    await expect(page.getByText(/無法下載整批檔案/)).toBeVisible();
+    await expect(page.getByRole('link', { name: '用預設瀏覽器開啟' })).toBeVisible();
+    await expect(batchButton(page)).toHaveCount(0);
+  });
 });

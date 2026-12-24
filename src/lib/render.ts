@@ -1,9 +1,12 @@
 import QRCode from 'qrcode';
 import { qrOptions } from './qr.ts';
 import { fitLogo, logoArea, type CodeStyle } from './style.ts';
+import { createSvg, svgColor } from './svg.ts';
 
 // Large enough for dense codes to stay scannable and for printing.
 const DOWNLOAD_SIZE = 1024;
+// The text in SVG files is a picture, so make it large enough for a poster.
+const SVG_CAPTION_SIZE = 4096;
 
 // The same fonts as the page.
 const CAPTION_FONT =
@@ -104,4 +107,13 @@ export async function renderPng(content: string, style: CodeStyle): Promise<Blob
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))), 'image/png'),
   );
+}
+
+export async function renderSvg(content: string, style: CodeStyle): Promise<Blob> {
+  const text = style.caption.trim();
+  const canvas = text && (await renderCaption(text, svgColor(style.dark), SVG_CAPTION_SIZE));
+  const caption = canvas
+    ? { dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height }
+    : null;
+  return new Blob([createSvg(content, style, caption)], { type: 'image/svg+xml' });
 }
