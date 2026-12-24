@@ -89,7 +89,7 @@ Tor Browser 或開啟防指紋功能的 Firefox 會打亂網頁產生的圖片�
 
 ## 本機開發
 
-需要先安裝 Node.js（22.18 以上）。
+需要先安裝 Node.js（建議 24，最低 22.18）。
 
 1. 安裝套件：
    ```bash
@@ -125,3 +125,5 @@ npm run dev -- --host
 ## 部署
 
 `.github/workflows/deploy.yml` 會在每次推送時自動做型別檢查、打包和測試。推送到 `master` 時，還會自動部署到 GitHub Pages：https://makodo123.github.io/qr-code-generator/
+
+分享連結時的預覽圖是 `public/og-image.png`。如果網站換了網址，請一併更新 `index.html` 裡 `og:` 開頭的標籤，那裡必須使用完整網址。

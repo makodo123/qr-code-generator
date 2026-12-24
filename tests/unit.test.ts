@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
@@ -402,4 +403,24 @@ test('codes with a logo never have the size where scanners look for a mark in th
   }
   assert.equal(qrOptions('a'.repeat(100), DEFAULT_STYLE).errorCorrectionLevel, 'M');
   assert.equal(qrOptions('a'.repeat(100), DEFAULT_STYLE).version, undefined);
+});
+
+test('the preview for shared links has a full address and matches the image', () => {
+  const html = readFileSync('index.html', 'utf8');
+  const meta = (property: string) => new RegExp(`<meta property="${property}" content="([^"]+)"`).exec(html)?.[1];
+  const site = meta('og:url')!;
+  assert.match(site, /^https:\/\/.+\/qr-code-generator\/$/);
+  const image = meta('og:image')!;
+  assert.ok(image.startsWith(site), 'relative addresses do not work');
+  const file = readFileSync(`public/${image.slice(site.length)}`);
+  const png = PNG.sync.read(file);
+  assert.deepEqual([png.width, png.height].map(String), [meta('og:image:width'), meta('og:image:height')]);
+  assert.ok(file.length < 300_000, 'some apps ignore large images');
+  // The codes on the left and right of the picture should work, too. jsQR reads one at a time.
+  const half = png.width / 2;
+  for (const left of [0, half]) {
+    const part = new PNG({ width: half, height: png.height });
+    PNG.bitblt(png, part, left, 0, half, png.height, 0, 0);
+    assert.equal(jsQR(new Uint8ClampedArray(part.data), half, png.height)?.data, site);
+  }
 });
