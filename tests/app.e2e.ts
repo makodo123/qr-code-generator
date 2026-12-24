@@ -769,3 +769,136 @@ test.describe('batch in LINE', () => {
     await expect(batchButton(page)).toHaveCount(0);
   });
 });
+
+const swIsActive = (page: Page) =>
+  page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    while (!navigator.serviceWorker.controller) await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+
+test('app: opens and works without a network after the first visit', async ({ page, context }) => {
+  await page.goto('');
+  await swIsActive(page);
+  await context.setOffline(true);
+  await page.reload();
+  await input(page).fill('offline');
+  expect(decode((await download(page)).data)).toBe('offline');
+});
+
+test('app: the manifest is complete and its icons have the stated sizes', async ({ page, request, baseURL }) => {
+  await page.goto('');
+  const url = new URL((await page.locator('link[rel="manifest"]').getAttribute('href'))!, baseURL).href;
+  const manifest = await (await request.get(url)).json();
+  expect(manifest).toMatchObject({ name: 'QR Code 產生器', display: 'standalone', start_url: './', scope: './' });
+  for (const { src, sizes } of manifest.icons) {
+    const icon = PNG.sync.read(await (await request.get(new URL(src, url).href)).body());
+    expect(`${icon.width}x${icon.height}`).toBe(sizes);
+  }
+  expect(new Set(manifest.icons.map(({ sizes }: { sizes: string }) => sizes))).toEqual(new Set(['192x192', '512x512']));
+  expect((await request.get(new URL('apple-touch-icon.png', url).href)).ok()).toBe(true);
+});
+
+test('app: the install button appears when the browser offers it, and only works once', async ({ page }) => {
+  await page.goto('');
+  const button = page.getByRole('button', { name: '安裝成 App' });
+  const offer = () =>
+    page.evaluate(() => {
+      const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: async () => document.documentElement.setAttribute('data-prompted', ''),
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await offer()).toBe(true);
+  await button.click();
+  await expect(page.locator('html[data-prompted]')).toBeAttached();
+  await expect(button).toHaveCount(0);
+  await offer();
+  await expect(button).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+  await expect(button).toHaveCount(0);
+});
+
+test.describe('on an iPhone', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
+    viewport: { width: 390, height: 760 },
+    hasTouch: true,
+  });
+
+  /** Records what is shared. The share menu refuses to open the given number of times first. */
+  const fakeApp = (page: Page, refusals: number) =>
+    page.addInitScript((count) => {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      navigator.canShare = () => true;
+      let left = count;
+      navigator.share = async (data) => {
+        if (left-- > 0) throw new DOMException('needs a tap', 'NotAllowedError');
+        const file = data!.files![0];
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        (window as unknown as { shared: unknown[] }).shared = [
+          ...((window as unknown as { shared?: unknown[] }).shared ?? []),
+          { name: file.name, type: file.type, start: String.fromCharCode(...bytes.slice(0, 4)) },
+        ];
+      };
+    }, refusals);
+  const shared = (page: Page) => page.evaluate(() => (window as unknown as { shared?: unknown[] }).shared ?? []);
+
+  test('Safari explains how to install the site', async ({ page }) => {
+    await page.goto('');
+    await page.getByText('安裝成 App').click();
+    await expect(page.getByText(/加入主畫面/)).toBeVisible();
+    await input(page).fill('abc');
+    await expect(downloadButton(page)).toHaveText('下載 QR Code');
+  });
+
+  test('the installed app saves with the share menu, because downloads get stuck', async ({ page }) => {
+    await fakeApp(page, 0);
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    await page.goto('');
+    await expect(page.getByText('安裝成 App')).toHaveCount(0);
+    await input(page).fill('abc');
+    await expect(downloadButton(page)).toHaveText('儲存或分享圖片');
+    await expect(page.getByRole('button', { name: /分享/ })).toHaveCount(1);
+    await downloadButton(page).click();
+    await svgButton(page).click();
+    await batchMode(page).click();
+    await batchInput(page).fill(tables(3));
+    await page.getByRole('button', { name: /儲存全部/ }).click();
+    await expect.poll(() => shared(page)).toEqual([
+      { name: 'qrcode-abc.png', type: 'image/png', start: '\x89PNG' },
+      { name: 'qrcode-abc.svg', type: 'image/svg+xml', start: '<svg' },
+      { name: 'qrcode-批次-3個.zip', type: 'application/zip', start: 'PK\x03\x04' },
+    ]);
+    expect(downloads).toBe(0);
+  });
+
+  test('the installed app asks for another tap if preparing the file took too long', async ({ page }) => {
+    await fakeApp(page, 1);
+    await page.goto('');
+    await batchMode(page).click();
+    await batchInput(page).fill(tables(3));
+    await page.getByRole('button', { name: /儲存全部/ }).click();
+    const ready = page.getByRole('button', { name: '檔案準備好了，按這裡儲存' });
+    await expect(ready).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await ready.click();
+    await expect(ready).toHaveCount(0);
+    expect(await shared(page)).toHaveLength(1);
+  });
+
+  test('the installed app explains when nothing can be saved', async ({ page }) => {
+    await fakeApp(page, 2);
+    await page.goto('');
+    await input(page).fill('abc');
+    await downloadButton(page).click();
+    const ready = page.getByRole('button', { name: '檔案準備好了，按這裡儲存' });
+    await ready.click();
+    await expect(page.getByRole('alert')).toContainText('請改用 Safari 開啟');
+    // The prepared file belongs to the old content.
+    await input(page).fill('abcd');
+    await expect(ready).toHaveCount(0);
+  });
+});

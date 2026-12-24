@@ -1,0 +1,19 @@
+{
+  "id": "/qr-code-generator/",
+  "name": "QR Code 產生器",
+  "short_name": "QR Code",
+  "description": "免費製作網址、文字、Wi-Fi 和電子名片的 QR Code，可以換顏色、放 Logo、批次產生。內容不會上傳。",
+  "lang": "zh-Hant-TW",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f5f5",
+  "theme_color": "#f5f5f5",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
