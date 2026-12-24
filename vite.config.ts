@@ -1,6 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
 
 // Only the site's own files may load, and scripts cannot connect anywhere, so what the user types
@@ -32,9 +31,4 @@ const contentSecurityPolicy: Plugin = {
 export default defineConfig({
   base: '/qr-code-generator/',
   plugins: [react(), tailwindcss(), contentSecurityPolicy],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, '.'),
-    },
-  },
 });
