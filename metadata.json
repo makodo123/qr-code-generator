@@ -1,6 +1,6 @@
 {
   "name": "QR Code Generator",
-  "description": "A modern, minimal web-based QR Code generator. Enter text or a URL to instantly generate and download a QR Code.",
+  "description": "A free, fully client-side QR code generator in Traditional Chinese: links, text, Wi-Fi, contact cards and batches, with custom colours, logos and printing.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
