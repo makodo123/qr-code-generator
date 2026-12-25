@@ -1,3 +1,4 @@
+import { decodeImage, loadImage } from './loadImage.ts';
 import type { Logo } from './style.ts';
 
 export const LOGO_TYPES = 'image/png,image/jpeg,image/webp,image/svg+xml';
@@ -6,21 +7,8 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024;
 // Enough for a logo on a poster, without making the SVG file huge.
 const MAX_SIDE = 1024;
 
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-async function drawLogo(url: string, isVector: boolean): Promise<Logo> {
-  const image = new Image();
-  image.src = url;
-  await image.decode();
+function drawLogo(image: HTMLImageElement, isVector: boolean): Logo {
   const longest = Math.max(image.naturalWidth, image.naturalHeight);
-  if (!longest) throw new Error('image without size');
   // Vector images stay sharp when enlarged, other images do not get any better.
   const scale = isVector ? MAX_SIDE / longest : Math.min(1, MAX_SIDE / longest);
   const source = document.createElement('canvas');
@@ -31,7 +19,7 @@ async function drawLogo(url: string, isVector: boolean): Promise<Logo> {
 }
 
 /** Brings back a logo from its dataUrl. */
-export const restoreLogo = (dataUrl: string) => drawLogo(dataUrl, false);
+export const restoreLogo = async (dataUrl: string) => drawLogo(await decodeImage(dataUrl), false);
 
 /**
  * Reads an image file and redraws it as a PNG. That makes every format work the same, shrinks
@@ -41,7 +29,7 @@ export const restoreLogo = (dataUrl: string) => drawLogo(dataUrl, false);
 export async function loadLogo(file: File): Promise<Logo> {
   if (file.size > MAX_FILE_SIZE) throw new Error('圖片檔太大，請選 10 MB 以下的圖片。');
   try {
-    return await drawLogo(await readAsDataUrl(file), file.type === 'image/svg+xml');
+    return drawLogo(await loadImage(file), file.type === 'image/svg+xml');
   } catch {
     throw new Error('無法讀取這張圖片，請改用 PNG、JPG、WebP 或 SVG 檔。');
   }

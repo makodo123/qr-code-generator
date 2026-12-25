@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { MAX_BATCH, checkBatch } from '../src/lib/batch.ts';
 import { checkContact } from '../src/lib/contact.ts';
 import { contactFileName, textFileName, wifiFileName } from '../src/lib/fileName.ts';
+import { EMPTY_CONTACT, parseCode } from '../src/lib/parseCode.ts';
 import {
   MAX_BYTES,
   MAX_BYTES_WITH_LOGO,
@@ -16,6 +17,7 @@ import {
   qrOptions,
   trimInvisible,
 } from '../src/lib/qr.ts';
+import { decodeText } from '../src/lib/scan.ts';
 import { DEFAULT_STYLE, colorWarning, fitLogo, logoArea, type Logo } from '../src/lib/style.ts';
 import { createSvg } from '../src/lib/svg.ts';
 import { findTracking } from '../src/lib/tracking.ts';
@@ -508,4 +510,83 @@ test('checkBatch stays fast on huge input', () => {
     checkBatch(text);
   }
   assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`);
+});
+
+test('parseCode: reads back every Wi-Fi network and contact card made here', () => {
+  for (const network of [
+    { name: '小明咖啡館', password: 'coffee2026', open: false, hidden: false },
+    { name: 'a;b:c,"d"\\e', password: ';:,"\\12345', open: false, hidden: true },
+    { name: '"quoted"', password: '"12345678"', open: false, hidden: false },
+    { name: 'Guest', password: '', open: true, hidden: false },
+  ]) {
+    const result = checkWifi(network);
+    assert.ok('content' in result);
+    assert.deepEqual(parseCode(result.content), { mode: 'wifi', network });
+  }
+
+  for (const contact of [
+    { ...EMPTY_CONTACT, name: '王小明', mobile: '0912-345-678' },
+    {
+      name: '歐陽; 小明, Jr.\\',
+      mobile: '+886 912 345 678',
+      email: 'a@example.com',
+      company: 'A;B, C',
+      title: '業務:經理',
+      workPhone: '02-1234-5678 #123',
+      website: 'https://example.com/a?b=1;c',
+      address: '台北市信義區, 1 號',
+    },
+  ]) {
+    const result = checkContact(contact);
+    assert.ok('content' in result);
+    assert.deepEqual(parseCode(result.content), { mode: 'contact', contact });
+  }
+});
+
+test('parseCode: understands codes made elsewhere', () => {
+  const wifi = (content: string) => {
+    const parsed = parseCode(content);
+    return parsed.mode === 'wifi' && parsed.network;
+  };
+  assert.deepEqual(wifi('WIFI:S:Home;T:WPA2;P:"my pass 1";H:false;;'), { name: 'Home', password: 'my pass 1', open: false, hidden: false });
+  assert.deepEqual(wifi('wifi:T:SAE;S:Home;P:12345678'), { name: 'Home', password: '12345678', open: false, hidden: false });
+  assert.deepEqual(wifi('WIFI:S:Cafe;;'), { name: 'Cafe', password: '', open: true, hidden: false });
+
+  const card = 'BEGIN:VCARD\r\nVERSION:2.1\r\nN:Lee;Amy;;;\r\nitem1.TEL;CELL;VOICE:0912345678\r\nTEL;WORK:021234\r\n 5678\r\nORG:Example;Sales\r\nADR;WORK:;;1 Main St;Taipei;;110;Taiwan\r\nEND:VCARD\r\n';
+  assert.deepEqual(parseCode(card), {
+    mode: 'contact',
+    contact: { ...EMPTY_CONTACT, name: 'Amy Lee', mobile: '0912345678', workPhone: '0212345678', company: 'Example Sales', address: '1 Main St Taipei 110 Taiwan' },
+  });
+  const chinese = parseCode('BEGIN:VCARD\nN:王;小明;;;\nTEL:0912345678\nEND:VCARD');
+  assert.equal(chinese.mode === 'contact' && chinese.contact.name, '王小明');
+});
+
+test('parseCode: keeps everything as text that would lose details in the fields', () => {
+  for (const content of [
+    'https://example.com/?a=1',
+    'WIFI:',
+    'WIFI:T:WEP;S:Old;P:12345;;',
+    'WIFI:T:WPA2-EAP;S:Office;E:PEAP;I:amy;P:12345678;;',
+    'WIFI:T:WPA;S:Home;P: 12345678;;',
+    'WIFI:T:WPA;S:Home;P:short;;',
+    'WIFI:T:WPA;S:Home;S:Other;P:12345678;;',
+    'BEGIN:VCARD\nFN:Amy\nTEL:0912345678\nNOTE:Friend\nEND:VCARD',
+    'BEGIN:VCARD\nFN:Amy\nTEL;CELL:0912345678\nTEL;CELL:0987654321\nEND:VCARD',
+    'BEGIN:VCARD\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E7=8E=8B\nTEL:0912345678\nEND:VCARD',
+    'BEGIN:VCARD\nFN:Amy\nTEL;FAX:0212345678\nEND:VCARD',
+    'BEGIN:VCARD\nnonsense\nEND:VCARD',
+    'BEGIN:VCALENDAR\nEND:VCALENDAR',
+  ]) {
+    assert.deepEqual(parseCode(content), { mode: 'text', text: content });
+  }
+});
+
+test('decodeText: reads UTF-8, declared encodings and undeclared Big5', () => {
+  const big5 = Uint8Array.of(0xa4, 0xa4, 0xa4, 0xe5);
+  assert.equal(decodeText(new TextEncoder().encode('中文 🎉')), '中文 🎉');
+  assert.equal(decodeText(big5), '中文');
+  assert.equal(decodeText(big5, 28), '中文');
+  assert.equal(decodeText(Uint8Array.of(0xe9), 3), 'é');
+  // Not valid in any of them, but better than nothing
+  assert.equal(decodeText(Uint8Array.of(0x61, 0xe4)), 'a\uFFFD');
 });

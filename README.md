@@ -1,6 +1,6 @@
 # QR Code 產生器
 
-簡潔的網頁版 QR Code 產生器。可以製作網址、文字、Wi-Fi 和電子名片的 QR Code，換上自己的顏色和 Logo，也能從 Excel 貼上一整批，直接下載或列印。
+簡潔的網頁版 QR Code 產生器。可以製作網址、文字、Wi-Fi 和電子名片的 QR Code，換上自己的顏色和 Logo，也能從 Excel 貼上一整批，直接下載或列印。手上只有舊圖時，還能讀出內容重新製作。
 
 免費、不必註冊，所有內容都在你的瀏覽器中處理，不會上傳。
 
@@ -8,7 +8,7 @@
 
 <img src="docs/screenshot.png" alt="電腦版畫面：左邊填資料和調整外觀，右邊顯示 QR Code 和下載按鈕" width="620"> <img src="docs/screenshot-phone.png" alt="手機版畫面：製作 Wi-Fi 的 QR Code" width="200">
 
-*A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download and printing. Installable as an app and works offline. Built with React, TypeScript and Vite.*
+*A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download and printing. Also reads existing codes from images, and test-scans every result. Installable as an app and works offline. Built with React, TypeScript and Vite.*
 
 ## 功能
 
@@ -18,6 +18,8 @@
 - **Wi-Fi QR Code：** 填入網路名稱和密碼，用手機相機掃描就能連線；支援沒有密碼和隱藏的網路
 - **電子名片：** 填入姓名和聯絡方式，用手機相機掃描就能加入聯絡人（vCard 3.0 格式）；支援瀏覽器自動填入
 - **批次產生：** 從 Excel 貼上「文字」和「網址」兩欄，一次產生最多 200 個，打包成 ZIP 下載，或直接列印成每桌一張的桌牌
+
+- **讀取現有的 QR Code：** 選一張圖片或截圖，就能看到裡面的內容，並自動填回欄位重新製作。電腦上也可以直接貼上或拖進圖片；一張圖有多個 QR Code 時可以選擇
 
 ### 外觀
 
@@ -42,6 +44,7 @@
 
 ### 避免出錯
 
+- **自動試掃：** 做好後會實際讀取一次下載用的圖片，確認內容正確；讀不出來，或 Logo 裡藏有另一個 QR Code 時會提醒。批次產生時每一個都會檢查
 - **長度提醒：**
   - 內容超過上限（約 2,331 位元組）時，會顯示目前長度與上限
   - 內容較長、QR Code 太密時，會提醒縮短內容或印大一點
@@ -56,7 +59,7 @@
 ## 使用方式
 
 1. 選擇類型：「網址或文字」、「Wi-Fi」、「電子名片」，或一次做很多個的「批次」。
-2. 填入資料，QR Code 會立即出現（電腦在右側，手機在下方）。
+2. 填入資料，QR Code 會立即出現（電腦在右側，手機在下方）。如果已經有 QR Code 圖片，可以按「讀取 QR Code 圖片」自動填入。
 3. 需要的話，點開「自訂顏色、Logo 和文字」調整外觀。
 4. 按「下載 QR Code」存成 PNG。電腦上也可以複製圖片，手機上可以按「分享或儲存圖片」。
 5. 要印出來時，可以直接列印成 A4；要放大印海報或招牌，請改用「下載 SVG 向量檔」。
@@ -98,6 +101,15 @@
 **PNG 和 SVG 要選哪一個？**
 傳給別人或貼進文件用 PNG；要放大印刷，或交給印刷廠、設計師時用 SVG。LINE 和多數手機相簿不能直接顯示 SVG。
 
+**「已試掃，可以讀取」是保證掃得到嗎？**
+不是。它代表圖片本身沒有問題，但實際掃描還會受到紙張、光線、印刷大小和手機影響。大量印刷前仍請先試印一張，用手機掃描。
+
+**讀取圖片時找不到 QR Code？**
+請把圖片裁切到只剩 QR Code，或換一張更清楚、從正面拍的照片。太模糊、角度太斜或反光時會讀不出來。只能讀取 QR Code，不支援一般的商品條碼。
+
+**讀到的 Wi-Fi 或名片為什麼出現在文字欄？**
+內容如果有本站欄位放不下的資料（例如名片的備註、公司網路的帳號設定），就會原樣放在「網址或文字」，避免遺失，產生的 QR Code 內容仍然相同。
+
 ### Wi-Fi 與電子名片
 
 **掃了 Wi-Fi 的 QR Code 卻連不上？**
@@ -111,8 +123,8 @@
 
 ### 隱私
 
-**上傳的 Logo 會被傳到網路上嗎？**
-不會，圖片只在你的瀏覽器中處理。照片裡的拍攝地點等資訊也不會留在產生的檔案中。
+**上傳的 Logo 和要讀取的圖片會被傳到網路上嗎？**
+不會，圖片只在你的瀏覽器中處理。Logo 照片裡的拍攝地點等資訊也不會留在產生的檔案中。
 
 **「記住顏色和 Logo」存在哪裡？**
 存在這台裝置的瀏覽器裡，不會上傳。取消勾選就會立刻刪除。使用公用電腦時請不要勾選。
@@ -142,6 +154,7 @@ Tor Browser 或開啟防指紋功能的 Firefox 會打亂網頁產生的圖片�
 - **Vite**：開發伺服器與打包
 - **Tailwind CSS v4**
 - **qrcode**：產生 QR Code
+- **qr**：讀取 QR Code，需要時才載入
 - **lucide-react**：圖示
 - **fflate**：打包 ZIP
 - **@fontsource-variable/inter**：打包在網站內的 Inter 字型
