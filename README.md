@@ -4,9 +4,9 @@
 
 免費、不必註冊，所有內容都在你的瀏覽器中處理，不會上傳。
 
-**線上使用：** https://makodo123.github.io/qr-code-generator/ （手機可以[安裝成 App](#安裝到手機)）
+**線上使用：** https://makodo123.github.io/qr-code-generator/ （可以[安裝成 App](#安裝成-app)，離線也能使用）
 
-<img src="docs/screenshot.png" alt="QR Code 產生器畫面" width="360">
+<img src="docs/screenshot.png" alt="電腦版畫面：左邊填資料和調整外觀，右邊顯示 QR Code 和下載按鈕" width="620"> <img src="docs/screenshot-phone.png" alt="手機版畫面：製作 Wi-Fi 的 QR Code" width="200">
 
 *A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download and printing. Installable as an app and works offline. Built with React, TypeScript and Vite.*
 
@@ -34,7 +34,7 @@
 - **手機直接存進相簿：** 支援分享功能的裝置會顯示「分享或儲存圖片」按鈕，iPhone 可選「儲存影像」
 - **自動命名：** 下載的檔案以網站、文字開頭、Wi-Fi 名稱或名片姓名命名，例如 `qrcode-example.com.png`；檔名不會包含 Wi-Fi 密碼
 
-### 安裝成 App
+### App 與離線使用
 
 - **加到主畫面：** 手機和電腦都可以安裝，像一般 App 一樣開啟，不必經過 App Store 或 Google Play
 - **離線使用：** 安裝後先在有網路時開啟一次，之後沒有網路也能產生、儲存 QR Code
@@ -51,17 +51,17 @@
 ### 隱私與無障礙
 
 - **隱私：** 全部在瀏覽器中完成，輸入的內容不會上傳；字型已打包在網站內，不會連線到任何第三方網站，並以內容安全政策（CSP）擋下網頁程式對外傳送資料的常見方式，作為多一層保護
-- **無障礙：** 可用鍵盤操作，錯誤訊息會由螢幕閱讀器念出，文字對比符合 WCAG AA
+- **無障礙：** 可用鍵盤操作，手機上的按鈕夠大、不易按錯，錯誤訊息會由螢幕閱讀器念出，文字對比符合 WCAG AA
 
 ## 使用方式
 
 1. 選擇類型：「網址或文字」、「Wi-Fi」、「電子名片」，或一次做很多個的「批次」。
-2. 填入資料，下方會立即出現 QR Code。
+2. 填入資料，QR Code 會立即出現（電腦在右側，手機在下方）。
 3. 需要的話，點開「自訂顏色、Logo 和文字」調整外觀。
 4. 按「下載 QR Code」存成 PNG。電腦上也可以複製圖片，手機上可以按「分享或儲存圖片」。
 5. 要印出來時，可以直接列印成 A4；要放大印海報或招牌，請改用「下載 SVG 向量檔」。
 
-## 安裝到手機
+## 安裝成 App
 
 - **Android（Chrome）：** 按頁面下方的「安裝成 App」，或從瀏覽器選單選「安裝應用程式」／「加到主畫面」。
 - **iPhone、iPad（Safari）：** 按「分享」按鈕，選「加入主畫面」，再按「加入」。找不到分享按鈕時，先按「⋯」。
@@ -117,13 +117,13 @@
 **「記住顏色和 Logo」存在哪裡？**
 存在這台裝置的瀏覽器裡，不會上傳。取消勾選就會立刻刪除。使用公用電腦時請不要勾選。
 
-### 安裝成 App
+### App
 
 **安裝後和用瀏覽器開啟有什麼不同？**
 功能相同。iPhone 的 App 不能直接下載檔案，所以會改用系統的分享選單，選「儲存影像」或「儲存到檔案」即可。「記住顏色和 Logo」在 iPhone 的 App 和 Safari 裡是分開儲存的，要各勾選一次。
 
 **要怎麼移除？**
-和一般 App 一樣，長按圖示後移除。
+手機上和一般 App 一樣，長按圖示後移除。電腦上開啟 App，從視窗右上角的「⋮」或「⋯」選單選擇解除安裝。
 
 ### 遇到問題
 
@@ -184,6 +184,8 @@ npm run dev -- --host
 ## 部署
 
 `.github/workflows/deploy.yml` 會在每次推送時自動做型別檢查、打包和測試。推送到 `master` 時，還會自動部署到 GitHub Pages：https://makodo123.github.io/qr-code-generator/
+
+安全設定：CSP 在 `vite.config.ts`，打包時才會加入網頁；CI 安裝套件時使用 `npm ci --ignore-scripts`，不執行套件自帶的腳本。如果新增的套件必須執行安裝腳本才能使用，CI 會失敗。
 
 離線功能在 `src/sw.js`，打包時由 `vite.config.ts` 填入要儲存的檔案清單。開發伺服器不會啟用它，要測試請用 `npm run build` 和 `npm run preview`。
 
