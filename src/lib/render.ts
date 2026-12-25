@@ -62,18 +62,22 @@ export async function renderCaption(text: string, color: string, width: number):
 export async function renderCode(content: string, style: CodeStyle, width: number): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
   const options = qrOptions(content, style);
-  // The tiny extra keeps rounding errors in the package from making some sizes one pixel smaller.
-  await QRCode.toCanvas(canvas, content, { ...options, width: width + 1e-6 });
   const modules = QRCode.create(content, options).modules.size;
+  // Rounding errors in the package make some sizes one pixel smaller, unless there is a tiny extra.
+  const total = modules + 2 * options.margin;
+  const exactWidth = Math.floor(total * (width / total)) < width ? width + 1e-6 : width;
+  await QRCode.toCanvas(canvas, content, { ...options, width: exactWidth });
   if (style.logo) {
-    const scale = canvas.width / (modules + 2 * options.margin);
+    const scale = exactWidth / total;
     const area = logoArea(modules, style.logo);
     const image = fitLogo(area, style.logo);
     const ctx = canvas.getContext('2d')!;
-    const start = (length: number) => (canvas.width - length * scale) / 2;
-    // Modules begin at the next whole pixel. Do the same, or thin lines remain at the edges.
-    const [left, right] = [start(area.width), start(-area.width)].map(Math.ceil);
-    const [top, bottom] = [start(area.height), start(-area.height)].map(Math.ceil);
+    const start = (length: number) => (exactWidth - length * scale) / 2;
+    // The first pixel of a module, calculated exactly as in the package. Being off by one pixel
+    // leaves a thin line at the edge.
+    const firstPixel = (module: number) => Math.ceil(module * scale + options.margin * scale);
+    const [left, right] = [modules - area.width, modules + area.width].map((x) => firstPixel(x / 2));
+    const [top, bottom] = [modules - area.height, modules + area.height].map((y) => firstPixel(y / 2));
     ctx.fillStyle = style.light;
     ctx.fillRect(left, top, right - left, bottom - top);
     ctx.imageSmoothingQuality = 'high';
@@ -90,7 +94,7 @@ export async function renderCode(content: string, style: CodeStyle, width: numbe
   if (!caption) return canvas;
   const captionImage = await renderCaption(caption, style.dark, canvas.width);
   // Two more blank modules, so that the text stays out of the blank zone the QR standard asks for.
-  const captionTop = Math.ceil(canvas.height + (2 * canvas.width) / (modules + 2 * options.margin));
+  const captionTop = Math.ceil(canvas.height + (2 * canvas.width) / total);
   const result = document.createElement('canvas');
   result.width = canvas.width;
   result.height = captionTop + captionImage.height;

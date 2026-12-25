@@ -986,3 +986,45 @@ test.describe('layout on a phone', () => {
     await check();
   });
 });
+
+/** The narrowest dark line in the image, and the width of one module, both in pixels. */
+function measureLines(png: PNG) {
+  const { width } = png; // Without a caption the image is square.
+  const isDark = (x: number, y: number) => png.data[(y * width + x) * 4] < 128;
+  let narrowest = width;
+  let firstRun = 0;
+  for (const at of [isDark, (x: number, y: number) => isDark(y, x)]) {
+    for (let y = 0; y < width; y++) {
+      for (let x = 0, run = 0; x < width; x++) {
+        if (at(x, y)) {
+          run++;
+        } else if (run) {
+          // The very first line is the top of a corner square, 7 modules wide.
+          firstRun ||= run;
+          narrowest = Math.min(narrowest, run);
+          run = 0;
+        }
+      }
+    }
+  }
+  return { narrowest, module: Math.floor((firstRun - 1) / 7) };
+}
+
+test('logo: no thin lines next to it, in the preview and in the file', async ({ page }) => {
+  await page.goto('');
+  await styleSummary(page).click();
+  await logoInput(page).setInputFiles(pngFile(300, 300, [255, 255, 255]));
+  // Among these are the sizes where rounding used to leave a line of one pixel.
+  for (const length of [5, 20, 50, 560, 1000]) {
+    await input(page).fill('x'.repeat(length));
+    const file = (await download(page)).data;
+    const preview = Buffer.from((await qrImage(page).getAttribute('src'))!.split(',')[1], 'base64');
+    for (const [name, image, width] of [['preview', preview, 600], ['file', file, 1024]] as const) {
+      const png = PNG.sync.read(image);
+      expect(png.width, name).toBe(width);
+      const { narrowest, module } = measureLines(png);
+      expect(module).toBeGreaterThan(1);
+      expect(narrowest, `${name}, ${length} characters`).toBeGreaterThanOrEqual(module);
+    }
+  }
+});
