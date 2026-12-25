@@ -1,6 +1,6 @@
 {
   "name": "QR Code Generator",
-  "description": "A free, fully client-side QR code generator in Traditional Chinese: links, text, Wi-Fi, contact cards and batches, with custom colours, logos and printing. Installable as an app and works offline.",
+  "description": "A free, fully client-side QR code generator in Traditional Chinese: links, text, Wi-Fi, contact cards and batches, with custom colours, logos and printing. Reads existing codes from images. Installable as an app and works offline.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

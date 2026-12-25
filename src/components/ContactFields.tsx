@@ -27,7 +27,8 @@ interface ContactFieldsProps {
 
 export default function ContactFields({ contact, onChange }: ContactFieldsProps) {
   // Never hide a field that has been filled in, because it is part of the code.
-  const [showMore, setShowMore] = useState(() => MORE_FIELDS.some(({ key }) => contact[key]));
+  const [showMore, setShowMore] = useState(false);
+  if (!showMore && MORE_FIELDS.some(({ key }) => contact[key])) setShowMore(true);
 
   return (
     <div className="space-y-4">

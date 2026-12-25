@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { zipSync } from 'fflate';
 import { Download } from 'lucide-react';
 import type { BatchItem } from '../lib/batch.ts';
-import { renderCode, renderPng, renderSvg } from '../lib/render.ts';
+import { DOWNLOAD_SIZE, canvasToPng, renderCode, renderSvg } from '../lib/render.ts';
 import { saveFile, savesByShareMenu } from '../lib/saveFile.ts';
+import { scanCode } from '../lib/scan.ts';
 import type { CodeStyle } from '../lib/style.ts';
 import { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
 import { TEXT_BUTTON } from './TrackingNotice.tsx';
@@ -15,6 +16,14 @@ interface BatchActionsProps {
   onError: (message: string | null) => void;
   /** The user has to tap once more to save this file. */
   onFileReady: (file: File | null) => void;
+}
+
+/** Names the codes that could not be read, or says that all are fine. */
+function describeScan(failed: number[], total: number): string {
+  if (!failed.length) return `已試掃全部 ${total} 個，都可以讀取。`;
+  if (failed.length === total) return '試掃時全部讀不出來，使用前請先用手機確認。';
+  const shown = failed.slice(0, 5).join('、') + (failed.length > 5 ? ` 等 ${failed.length}` : '');
+  return `第 ${shown} 個試掃時讀不出來，使用前請先用手機確認。`;
 }
 
 /** Lets the browser update the page. Unlike setTimeout, not slowed down in background tabs. */
@@ -31,19 +40,23 @@ function nextTask(): Promise<void> {
 
 export default function BatchActions({ items, style, onPrint, onError, onFileReady }: BatchActionsProps) {
   const [progress, setProgress] = useState<number | null>(null);
+  // The numbers of the codes that could not be read, once all have been checked.
+  const [failedScans, setFailedScans] = useState<number[] | null>(null);
   const currentJob = useRef(0);
   const isBusy = progress !== null;
 
   // Editing anything stops the work, because its result would be out of date.
   useEffect(() => {
     setProgress(null);
+    setFailedScans(null);
     return () => {
       currentJob.current++;
     };
   }, [items, style]);
 
   const run = async <T,>(
-    render: (content: string, style: CodeStyle) => Promise<T>,
+    size: number,
+    convert: (canvas: HTMLCanvasElement, content: string, style: CodeStyle) => T | Promise<T>,
     finish: (results: T[]) => void | Promise<void>,
     errorMessage: string,
   ) => {
@@ -51,14 +64,23 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
     const job = ++currentJob.current;
     onError(null);
     onFileReady(null);
+    setFailedScans(null);
     try {
       const results: T[] = [];
+      const failed: number[] = [];
+      let allChecked = true;
       for (const { caption, content } of items) {
         setProgress(results.length);
         await nextTask();
-        results.push(await render(content, { ...style, caption: caption || style.caption }));
+        const itemStyle = { ...style, caption: caption || style.caption };
+        const canvas = await renderCode(content, itemStyle, size);
+        results.push(await convert(canvas, content, itemStyle));
+        const scan = await scanCode(canvas, content, style.logo?.source);
         if (job !== currentJob.current) return;
+        if (scan === null) allChecked = false;
+        else if (scan !== 'readable') failed.push(results.length);
       }
+      if (allChecked) setFailedScans(failed);
       await finish(results);
     } catch {
       if (job === currentJob.current) onError(errorMessage);
@@ -69,7 +91,9 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
 
   const downloadZip = (extension: 'png' | 'svg') =>
     run(
-      extension === 'png' ? renderPng : renderSvg,
+      DOWNLOAD_SIZE,
+      (canvas, content, itemStyle) =>
+        extension === 'png' ? canvasToPng(canvas) : renderSvg(content, itemStyle),
       async (blobs) => {
         const files: Record<string, Uint8Array> = {};
         for (const [i, blob] of blobs.entries()) {
@@ -86,7 +110,8 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
 
   const print = (perPage: PrintJob['perPage']) =>
     run(
-      async (content, itemStyle) => (await renderCode(content, itemStyle, PRINT_SIZE[perPage])).toDataURL(),
+      PRINT_SIZE[perPage],
+      (canvas) => canvas.toDataURL(),
       (imageUrls) => onPrint({ imageUrls, perPage }),
       '無法列印，請先下載全部，再列印圖片。',
     );
@@ -105,6 +130,13 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
           {isBusy ? `產生中… ${progress + 1}／${items.length}` : `${savesByShareMenu ? '儲存' : '下載'}全部（${items.length} 個，ZIP）`}
         </span>
       </button>
+      <div aria-live="polite" className="empty:mb-0">
+        {failedScans && (
+          <p className={`text-sm text-center ${failedScans.length ? 'text-red-600' : 'text-green-800'}`}>
+            {describeScan(failedScans, items.length)}
+          </p>
+        )}
+      </div>
       <div className="space-y-2 pointer-coarse:space-y-0">
         <p className="text-[#6b6b6b] text-sm text-center">
           直接列印 A4：

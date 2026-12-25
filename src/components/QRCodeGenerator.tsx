@@ -1,23 +1,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Check, Copy, Download, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
 import { checkBatch } from '../lib/batch.ts';
-import { checkContact, type Contact } from '../lib/contact.ts';
+import { checkContact } from '../lib/contact.ts';
 import { useIsWide } from '../lib/device.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
+import { EMPTY_CONTACT, EMPTY_NETWORK, parseCode } from '../lib/parseCode.ts';
 import { checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
-import { canReadCanvas, renderCode, renderPng, renderSvg } from '../lib/render.ts';
+import { DOWNLOAD_SIZE, canReadCanvas, canvasToPng, renderCode, renderPng, renderSvg } from '../lib/render.ts';
 import { saveFile, savesByShareMenu, shareFile } from '../lib/saveFile.ts';
+import { scanCode, type ScanResult } from '../lib/scan.ts';
 import { colorWarning, type CodeStyle } from '../lib/style.ts';
 import { findTracking } from '../lib/tracking.ts';
+import { useCodeReader } from '../lib/useCodeReader.ts';
 import { useStoredStyle } from '../lib/useStoredStyle.ts';
-import { checkWifi, type WifiNetwork } from '../lib/wifi.ts';
+import { checkWifi } from '../lib/wifi.ts';
 import BatchActions from './BatchActions.tsx';
 import BatchFields from './BatchFields.tsx';
 import ClearableField from './ClearableField.tsx';
 import ContactFields from './ContactFields.tsx';
 import InstallHint from './InstallHint.tsx';
 import PrintSheet, { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
+import ReadNotice from './ReadNotice.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import StyleFields from './StyleFields.tsx';
 import WifiFields from './WifiFields.tsx';
@@ -35,18 +39,6 @@ type Mode = (typeof MODES)[number]['value'];
 
 const SECONDARY_BUTTON =
   'flex-1 flex items-center justify-center space-x-2 border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#1a1a1a] py-3.5 px-3 rounded-[16px] transition-colors font-medium text-sm whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]';
-
-const EMPTY_NETWORK: WifiNetwork = { name: '', password: '', open: false, hidden: false };
-const EMPTY_CONTACT: Contact = {
-  name: '',
-  mobile: '',
-  email: '',
-  company: '',
-  title: '',
-  workPhone: '',
-  website: '',
-  address: '',
-};
 
 // LINE opens a page in the phone's default browser when this parameter is set.
 function externalBrowserUrl(): string {
@@ -98,6 +90,10 @@ export default function QRCodeGenerator() {
   // Took too long to prepare, so the user has to tap once more to save it.
   const [readyFile, setReadyFile] = useState<File | null>(null);
   const [png, setPng] = useState<{ content: string; style: CodeStyle; blob: Blob } | null>(null);
+  const [scan, setScan] = useState<{ content: string; style: CodeStyle; result: ScanResult } | null>(null);
+  const reader = useCodeReader(mode !== 'batch');
+  // The fields as they were before a code was read into them, until something is edited again.
+  const [beforeReading, setBeforeReading] = useState<{ canUndo: boolean; restore: () => void } | null>(null);
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
   const batch = useMemo(
@@ -196,14 +192,17 @@ export default function QRCodeGenerator() {
       return;
     }
     let cancelled = false;
-    const timer = setTimeout(() => {
-      renderPng(content, style)
-        .then((blob) => {
-          if (!cancelled) setPng({ content, style, blob });
-        })
-        .catch(() => {
-          // Rendered again on demand when the user taps a button.
-        });
+    const timer = setTimeout(async () => {
+      try {
+        const canvas = await renderCode(content, style, DOWNLOAD_SIZE);
+        const blob = await canvasToPng(canvas);
+        if (cancelled) return;
+        setPng({ content, style, blob });
+        const result = await scanCode(canvas, content, style.logo?.source);
+        if (!cancelled) setScan({ content, style, result });
+      } catch {
+        // Rendered again on demand when the user taps a button.
+      }
     }, 300);
     return () => {
       cancelled = true;
@@ -212,6 +211,47 @@ export default function QRCodeGenerator() {
   }, [qrImageUrl, content, style]);
 
   const readyPng = png?.content === content && png.style === style ? png.blob : null;
+  const scanResult = qrImageUrl && scan?.content === content && scan.style === style ? scan.result : null;
+
+  const fillIn = (value: string) => {
+    const parsed = parseCode(value);
+    reader.reset();
+    setBeforeReading({
+      canUndo:
+        (parsed.mode === 'text' && !!text) ||
+        (parsed.mode === 'wifi' && network !== EMPTY_NETWORK) ||
+        (parsed.mode === 'contact' && contact !== EMPTY_CONTACT),
+      restore: () => {
+        setMode(mode);
+        setText(text);
+        setTextWithTracking(textWithTracking);
+        setNetwork(network);
+        setContact(contact);
+        setBeforeReading(null);
+      },
+    });
+    setMode(parsed.mode);
+    setTextWithTracking(null);
+    if (parsed.mode === 'wifi') setNetwork(parsed.network);
+    else if (parsed.mode === 'contact') setContact(parsed.contact);
+    else setText(parsed.text);
+  };
+
+  // With a single code in the image there is nothing to choose.
+  const foundContents = reader.found && 'contents' in reader.found ? reader.found.contents : null;
+  useEffect(() => {
+    if (foundContents?.length === 1) fillIn(foundContents[0]);
+  }, [foundContents]);
+  const readError = reader.found && 'error' in reader.found ? reader.found.error : null;
+
+  /** For changes by the user, after which messages about a read image are out of date. */
+  const edit =
+    <T,>(change: (value: T) => void) =>
+    (value: T) => {
+      reader.reset();
+      setBeforeReading(null);
+      change(value);
+    };
 
   const handleDownload = async () => {
     if (!content || !qrImageUrl) return;
@@ -331,7 +371,7 @@ export default function QRCodeGenerator() {
             <p className="text-[#6b6b6b] text-sm mt-2">網址、文字、Wi-Fi、名片，也能批次產生。</p>
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-2 lg:gap-10">
+          <div className="grid gap-4 lg:grid-cols-2 lg:gap-10">
             <div className="min-w-0">
               <fieldset className="flex gap-1 mb-4 p-1 rounded-[16px] bg-[#f5f5f5]">
                 <legend className="sr-only">QR Code 類型</legend>
@@ -342,7 +382,7 @@ export default function QRCodeGenerator() {
                       name="mode"
                       value={value}
                       checked={mode === value}
-                      onChange={() => setMode(value)}
+                      onChange={() => edit(setMode)(value)}
                       className="peer sr-only"
                     />
                     <span className="block py-2 rounded-[12px] text-sm text-center font-medium text-[#6b6b6b] transition-colors hover:text-[#1a1a1a] peer-checked:bg-white peer-checked:text-[#1a1a1a] peer-checked:shadow-sm forced-colors:peer-checked:underline peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a] pointer-coarse:py-2.5">
@@ -360,21 +400,21 @@ export default function QRCodeGenerator() {
                   rows={3}
                   icon={<LinkIcon className="h-5 w-5" aria-hidden="true" />}
                   value={text}
-                  onChange={(value) => {
+                  onChange={edit((value) => {
                     setText(value);
                     setTextWithTracking(null);
-                  }}
+                  })}
                   placeholder="輸入網址或文字，例如 https://example.com"
                   invalid={!!inputError}
                 />
               ) : mode === 'wifi' ? (
                 <WifiFields
                   network={network}
-                  onChange={setNetwork}
+                  onChange={edit(setNetwork)}
                   invalidField={wifi && 'field' in wifi ? wifi.field : null}
                 />
               ) : mode === 'contact' ? (
-                <ContactFields contact={contact} onChange={setContact} />
+                <ContactFields contact={contact} onChange={edit(setContact)} />
               ) : (
                 <BatchFields
                   text={batchText}
@@ -389,6 +429,14 @@ export default function QRCodeGenerator() {
                 {copied && <p className="sr-only">已複製圖片。</p>}
                 {trackingRemoved && <p className="sr-only">已去除追蹤碼。</p>}
                 {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
+                {reader.isReading && <p className="mt-3 text-[#6b6b6b] text-sm text-center">讀取圖片中…</p>}
+                {(scanResult === 'unreadable' || scanResult === 'codeInLogo') && (
+                  <p className="mt-3 text-red-600 text-sm text-center">
+                    {scanResult === 'codeInLogo'
+                      ? 'Logo 裡有另一個 QR Code，手機可能會讀到那一個。請換一張 Logo。'
+                      : `已自動試掃，但讀不出內容。${colorProblem ? '' : '使用前請先用手機掃描確認。'}`}
+                  </p>
+                )}
                 {colorProblem && (
                   <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
                 )}
@@ -403,6 +451,14 @@ export default function QRCodeGenerator() {
                   </p>
                 )}
               </div>
+              {(readError || (foundContents?.length ?? 0) > 1 || beforeReading) && (
+                <ReadNotice
+                  error={readError}
+                  choices={foundContents}
+                  onChoose={fillIn}
+                  onUndo={beforeReading?.canUndo ? beforeReading.restore : null}
+                />
+              )}
               {(tracking || trackingRemoved) && (
                 <TrackingNotice
                   names={tracking?.names ?? null}
@@ -420,11 +476,20 @@ export default function QRCodeGenerator() {
             </div>
 
             {/* Stays in view next to long forms. */}
-            <div className="min-w-0 flex flex-col items-center gap-5 lg:sticky lg:top-6 lg:self-start">
+            <div className="min-w-0 flex flex-col items-center gap-4 lg:gap-5 lg:sticky lg:top-6 lg:self-start">
               {qrImageUrl ? (
                 <div className="p-2 border border-[#e5e5e5] rounded-[16px] bg-white">
                   {/* No rounded corners: they cut into the corner marks of dense codes. */}
                   <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] lg:w-[240px] h-auto" />
+                  {/* Always the same height, so that nothing moves when the result arrives. */}
+                  <p className="h-4 flex items-center justify-center gap-1 text-xs text-green-800">
+                    {scanResult === 'readable' && !colorProblem && !isDense && (
+                      <>
+                        <Check className="w-3 h-3" aria-hidden="true" />
+                        已試掃，可以讀取
+                      </>
+                    )}
+                  </p>
                 </div>
               ) : (
                 <div
@@ -436,6 +501,31 @@ export default function QRCodeGenerator() {
                   <p aria-live="polite" className="px-4 text-[#6b6b6b] text-sm text-center font-medium">
                     {'hint' in entered ? entered.hint : 'QR Code 會顯示在這裡'}
                   </p>
+                  {mode !== 'batch' && (
+                    <div className="px-4 text-center">
+                      <label className="relative inline-block cursor-pointer">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            // Allow choosing the same file again.
+                            e.target.value = '';
+                            if (file) reader.readFile(file);
+                          }}
+                          className="peer sr-only"
+                        />
+                        <span className="flex items-center gap-2 px-3 py-2 pointer-coarse:min-h-11 rounded-[8px] border border-[#8c8c8c] bg-white text-sm font-medium hover:bg-[#f5f5f5] peer-focus-visible:outline-2 peer-focus-visible:outline-[#1a1a1a]">
+                          <ImageUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          讀取 QR Code 圖片
+                        </span>
+                      </label>
+                      <p className="mt-2 text-[#6b6b6b] text-xs">
+                        讀出內容後重新製作
+                        <span className="hidden pointer-fine:inline">，也可以貼上或拖進圖片</span>
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
 

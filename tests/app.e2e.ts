@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
+import QRCode from 'qrcode';
 
 function decode(buffer: Buffer): string | null {
   const png = PNG.sync.read(buffer);
@@ -1027,4 +1028,160 @@ test('logo: no thin lines next to it, in the preview and in the file', async ({ 
       expect(narrowest, `${name}, ${length} characters`).toBeGreaterThanOrEqual(module);
     }
   }
+});
+
+const readInput = (page: Page) => page.getByLabel('讀取 QR Code 圖片');
+const readResult = (page: Page) => page.getByRole('group', { name: '讀取結果' });
+
+/** A picture with these codes side by side. */
+async function codePicture(...contents: string[]) {
+  const size = 300;
+  const picture = new PNG({ width: size * contents.length, height: size });
+  for (const [i, content] of contents.entries()) {
+    const code = PNG.sync.read(await QRCode.toBuffer(content, { width: size, margin: 4 }));
+    PNG.bitblt(code, picture, 0, 0, size, size, i * size, 0);
+  }
+  return { name: 'code.png', mimeType: 'image/png', buffer: PNG.sync.write(picture) };
+}
+
+test('reading: a picture of a code fills in the matching fields', async ({ page, baseURL }) => {
+  const urls: string[] = [];
+  page.on('request', (request) => urls.push(request.url()));
+  await page.goto('');
+
+  await readInput(page).setInputFiles(await codePicture('https://example.com/舊海報'));
+  await expect(input(page)).toHaveValue('https://example.com/舊海報');
+  await expect(readResult(page)).toBeFocused();
+  await expect(readResult(page)).toHaveText('已填入圖片中的內容，可以直接修改。');
+  expect(decode((await download(page)).data)).toBe('https://example.com/舊海報');
+  await input(page).fill('');
+  await expect(readResult(page)).toHaveCount(0);
+
+  await readInput(page).setInputFiles(await codePicture('WIFI:T:WPA;S:Cafe;P:coffee2026;;'));
+  await expect(wifiName(page)).toHaveValue('Cafe');
+  await expect(wifiPassword(page)).toHaveValue('coffee2026');
+
+  await contactMode(page).click();
+  await readInput(page).setInputFiles(
+    await codePicture('BEGIN:VCARD\nVERSION:3.0\nFN:王小明\nTEL;TYPE=WORK:0212345678\nEND:VCARD'),
+  );
+  await expect(contactField(page, '姓名')).toHaveValue('王小明');
+  // Below "more fields", which must open.
+  await expect(contactField(page, '公司電話')).toHaveValue('0212345678');
+  expect(urls.filter((url) => !/^(data|blob):/.test(url) && !url.startsWith(baseURL!))).toEqual([]);
+});
+
+test('reading: with several codes in the picture, one can be chosen', async ({ page }) => {
+  await page.goto('');
+  await readInput(page).setInputFiles(await codePicture('https://example.com/1', 'https://example.com/2'));
+  await expect(readResult(page)).toContainText('圖片裡有 2 個 QR Code');
+  await expect(qrImage(page)).toHaveCount(0);
+  await readResult(page).getByRole('button', { name: 'https://example.com/2' }).click();
+  await expect(input(page)).toHaveValue('https://example.com/2');
+  await expect(readResult(page)).toBeFocused();
+});
+
+test('reading: problems are explained and nothing is overwritten', async ({ page }) => {
+  await page.goto('');
+  await readInput(page).setInputFiles(pngFile(300, 300, [255, 255, 255]));
+  await expect(page.getByRole('alert')).toContainText('找不到 QR Code');
+  await readInput(page).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('no image') });
+  await expect(page.getByRole('alert')).toContainText('無法開啟這個檔案');
+  await input(page).fill('abc');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+/** Pastes or drops a file, together with some text if given. */
+async function transfer(page: Page, type: 'paste' | 'drop', file: { buffer: Buffer }, text = '') {
+  await input(page).evaluate(
+    (field, { type, bytes, text }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], 'image.png', { type: 'image/png' }));
+      if (text) data.setData('text/plain', text);
+      const options = { bubbles: true, cancelable: true };
+      field.dispatchEvent(
+        type === 'paste'
+          ? new ClipboardEvent('paste', { ...options, clipboardData: data })
+          : new DragEvent('drop', { ...options, dataTransfer: data }),
+      );
+    },
+    { type, bytes: [...file.buffer], text },
+  );
+}
+
+test('reading: a pasted or dropped picture works too, and can be undone', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('my text');
+  await transfer(page, 'paste', await codePicture('WIFI:T:WPA;S:Cafe;P:coffee2026;;'));
+  await expect(wifiName(page)).toHaveValue('Cafe');
+  await page.getByText('網址或文字', { exact: true }).first().click();
+  await expect(input(page)).toHaveValue('my text');
+
+  await transfer(page, 'drop', await codePicture('from the picture'));
+  await expect(input(page)).toHaveValue('from the picture');
+  await readResult(page).getByRole('button', { name: '復原' }).click();
+  await expect(input(page)).toHaveValue('my text');
+  await expect(readResult(page)).toHaveCount(0);
+
+  // Spreadsheets add a picture to copied text. There, the text counts.
+  await transfer(page, 'paste', await codePicture('from the picture'), 'cells');
+  await page.waitForTimeout(500);
+  await expect(input(page)).toHaveValue('my text');
+});
+
+test('test scan: says when a code is readable, and warns when it is not', async ({ page }) => {
+  const isReadable = page.getByText('已試掃，可以讀取');
+  await page.goto('');
+  await input(page).fill('https://example.com/menu');
+  await expect(isReadable).toBeVisible();
+  await styleSummary(page).click();
+
+  // A code as the logo: phones may read that one.
+  await logoInput(page).setInputFiles(await codePicture('https://example.com/other'));
+  await expect(page.getByRole('status')).toContainText('Logo 裡有另一個 QR Code');
+  await expect(isReadable).toHaveCount(0);
+  await logoInput(page).setInputFiles(pngFile(50, 50, [200, 0, 0]));
+  await expect(isReadable).toBeVisible();
+  await expect(page.getByRole('status')).not.toContainText('Logo');
+
+  await page.getByLabel('圖案顏色').fill('#fefefe');
+  await expect(page.getByRole('status')).toContainText('已自動試掃，但讀不出內容。');
+  await expect(isReadable).toHaveCount(0);
+  await page.getByRole('button', { name: '恢復預設顏色' }).click();
+  await expect(isReadable).toBeVisible();
+});
+
+test('test scan: a batch is checked completely', async ({ page }) => {
+  await page.goto('');
+  await page.getByText('批次', { exact: true }).click();
+  await page.getByRole('textbox', { name: '每行一個 QR Code' }).fill('a\nb\nc');
+  await download(page, page.getByRole('button', { name: /下載全部（/ }));
+  await expect(page.getByText('已試掃全部 3 個，都可以讀取。')).toBeVisible();
+
+  await styleSummary(page).click();
+  await page.getByLabel('圖案顏色').fill('#fefefe');
+  await expect(page.getByText(/已試掃全部/)).toHaveCount(0);
+  await download(page, page.getByRole('button', { name: /下載全部（/ }));
+  await expect(page.getByText('試掃時全部讀不出來，使用前請先用手機確認。')).toBeVisible();
+});
+
+test('reading and test scans work offline once the app is stored', async ({ page, context }) => {
+  await page.goto('');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await context.setOffline(true);
+  await readInput(page).setInputFiles(await codePicture('offline'));
+  await expect(input(page)).toHaveValue('offline');
+  await expect(page.getByText('已試掃，可以讀取')).toBeVisible();
+});
+
+test('without the reader, everything else still works and no false alarm appears', async ({ page, context }) => {
+  await context.route(/\/assets\/decode-.*\.js/, (route) => route.abort());
+  await page.goto('');
+  await readInput(page).setInputFiles(await codePicture('abc'));
+  await expect(page.getByRole('alert')).toContainText('讀取功能載入失敗');
+  await input(page).fill('abc');
+  expect(decode((await download(page)).data)).toBe('abc');
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('status')).toHaveText('已產生 QR Code。');
 });
