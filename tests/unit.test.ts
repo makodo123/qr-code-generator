@@ -6,6 +6,7 @@ import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
 import { MAX_BATCH, checkBatch } from '../src/lib/batch.ts';
 import { checkContact } from '../src/lib/contact.ts';
+import { checkContactBatch, hasContactHeadings } from '../src/lib/contactBatch.ts';
 import { contactFileName, textFileName, wifiFileName } from '../src/lib/fileName.ts';
 import { EMPTY_CONTACT, parseCode } from '../src/lib/parseCode.ts';
 import {
@@ -18,6 +19,7 @@ import {
   trimInvisible,
 } from '../src/lib/qr.ts';
 import { decodeText } from '../src/lib/scan.ts';
+import { serialList } from '../src/lib/serialList.ts';
 import { DEFAULT_STYLE, colorWarning, fitLogo, logoArea, type Logo } from '../src/lib/style.ts';
 import { createSvg } from '../src/lib/svg.ts';
 import { findTracking } from '../src/lib/tracking.ts';
@@ -589,4 +591,93 @@ test('decodeText: reads UTF-8, declared encodings and undeclared Big5', () => {
   assert.equal(decodeText(Uint8Array.of(0xe9), 3), 'é');
   // Not valid in any of them, but better than nothing
   assert.equal(decodeText(Uint8Array.of(0x61, 0xe4)), 'a\uFFFD');
+});
+
+test('serialList: puts the number where it belongs', () => {
+  const make = (content: string, caption: string, from: string, to: string) =>
+    serialList({ content, caption, from, to });
+  assert.deepEqual(make('https://a.tw/{編號}?x={編號}', '第 {編號} 桌', '9', '10'), {
+    lines: '第 9 桌\thttps://a.tw/9?x=9\n第 10 桌\thttps://a.tw/10?x=10',
+  });
+  // Without a place for it, the number goes to the end. Leading zeros are kept.
+  assert.deepEqual(make('https://a.tw/', '', '008', '010'), {
+    lines: 'https://a.tw/008\nhttps://a.tw/009\nhttps://a.tw/010',
+  });
+  // From a Chinese keyboard
+  assert.deepEqual(make(' A-｛編號｝ ', '', '１', '１'), { lines: 'A-1' });
+
+  for (const [content, from, to, message] of [
+    ['', '1', '2', /請輸入網址/],
+    ['a', '', '2', /請填數字/],
+    ['a', '-1', '2', /請填數字/],
+    ['a', '1', '1e3', /請填數字/],
+    ['a', '3', '2', /比開始的大/],
+    ['a', '1', '201', /最多 200 個（目前 201 個）/],
+    ['a', '1', '999999999', /最多 200 個/],
+  ] as const) {
+    const result = make(content, '', from, to);
+    assert.match('error' in result ? result.error : '', message);
+  }
+
+  const full = make('https://a.tw/', '第 {編號} 桌', '1', '200');
+  const batch = checkBatch('lines' in full ? full.lines : '');
+  assert.equal('items' in batch && batch.items.length, 200);
+  assert.deepEqual('items' in batch && batch.items[199], {
+    caption: '第 200 桌',
+    content: 'https://a.tw/200',
+    fileName: '200-第-200-桌',
+  });
+});
+
+test('checkContactBatch: reads columns in any order by their headings', () => {
+  const text =
+    '員工編號\tE-mail\t姓 名\t電話\t手機\n' +
+    'A1\tming@example.com\t王小明\t02-1234-5678\t912345678\n\n' +
+    'A2\t\tAmy Lee\t\t0987-654-321\n';
+  assert.ok(hasContactHeadings(text));
+  const result = checkContactBatch(text);
+  assert.ok('items' in result);
+  assert.deepEqual(result.items.map(({ fileName, caption, summary }) => ({ fileName, caption, summary })), [
+    { fileName: '1-王小明', caption: '王小明', summary: '王小明 · 0912345678 · ming@example.com · 02-1234-5678' },
+    { fileName: '2-Amy-Lee', caption: 'Amy Lee', summary: 'Amy Lee · 0987-654-321' },
+  ]);
+  assert.deepEqual(parseCode(result.items[0].content), {
+    mode: 'contact',
+    contact: { ...EMPTY_CONTACT, name: '王小明', mobile: '0912345678', email: 'ming@example.com', workPhone: '02-1234-5678' },
+  });
+  assert.equal(result.skippedHeader, true);
+  assert.deepEqual(result.warnings, ['「員工編號」欄不會放進名片。', '第 2 行的電話少了開頭的 0，已自動補上。']);
+
+  const withoutNames = checkContactBatch(text, undefined, false);
+  assert.deepEqual('items' in withoutNames && withoutNames.items.map(({ caption }) => caption), ['', '']);
+});
+
+test('checkContactBatch: without headings, the order of the columns counts', () => {
+  const result = checkContactBatch('王小明，0912345678，ming@example.com\n陳小華,0987654321');
+  assert.ok('items' in result);
+  assert.deepEqual(result.items.map(({ summary }) => summary), [
+    '王小明 · 0912345678 · ming@example.com',
+    '陳小華 · 0987654321',
+  ]);
+  assert.deepEqual(result.warnings, []);
+  assert.equal(hasContactHeadings('第 1 桌\thttps://example.com'), false);
+  assert.equal(hasContactHeadings('姓名\t網頁'), false);
+});
+
+test('checkContactBatch: stops at problems and says where they are', () => {
+  const problem = (text: string, style = DEFAULT_STYLE) => {
+    const result = checkContactBatch(text, style);
+    return 'error' in result ? result.error : JSON.stringify(result);
+  };
+  assert.match(problem('姓名\t手機\n王小明\t0912345678\n\t0912345678\n陳小華\t'), /^第 3 行：請輸入姓名。（另有 1 行也有問題）$/);
+  assert.match(problem('王小明\t0912345678\tming@example'), /^第 1 行：Email 不完整/);
+  assert.match(problem('a\t0912345678\t\t\t\t\t\t\t多的'), /^第 1 行：欄位太多/);
+  assert.match(problem('姓名\t手機\t行動電話\na\t0912345678\t0912345678'), /「行動電話」和另一欄是同一種資料/);
+  assert.match(problem(`王小明\t0912345678\t\t${'測'.repeat(800)}`), /^第 1 行：內容太長/);
+  assert.match(problem('a\t0912345678\n'.repeat(201)), /最多 200 個（目前 201 個）/);
+  assert.ok('hint' in checkContactBatch(' \n'));
+  assert.ok('hint' in checkContactBatch('姓名\t手機'));
+
+  const twice = checkContactBatch('a\t0912345678\nb\t0912345678\na\t0912345678');
+  assert.deepEqual('warnings' in twice && twice.warnings, ['第 3 行和前面的人資料相同。']);
 });
