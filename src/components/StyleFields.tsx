@@ -113,7 +113,7 @@ export default function StyleFields({
           )}
         </div>
         {logoError && (
-          <p role="alert" className="text-red-600">
+          <p role="alert" className="text-red-700">
             {logoError}
           </p>
         )}
@@ -137,7 +137,7 @@ export default function StyleFields({
           在這台裝置記住顏色和 Logo
         </label>
         {rememberFailed && (
-          <p role="alert" className="text-red-600">
+          <p role="alert" className="text-red-700">
             無法記住。可能是瀏覽器不允許儲存資料，或 Logo 太大。
           </p>
         )}

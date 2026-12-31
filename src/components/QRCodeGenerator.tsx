@@ -4,6 +4,7 @@ import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info 
 import { checkBatch } from '../lib/batch.ts';
 import { checkContact } from '../lib/contact.ts';
 import { useIsWide } from '../lib/device.ts';
+import { checkContactBatch, hasContactHeadings } from '../lib/contactBatch.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
 import { EMPTY_CONTACT, EMPTY_NETWORK, parseCode } from '../lib/parseCode.ts';
 import { checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
@@ -16,11 +17,11 @@ import { useCodeReader } from '../lib/useCodeReader.ts';
 import { useStoredStyle } from '../lib/useStoredStyle.ts';
 import { checkWifi } from '../lib/wifi.ts';
 import BatchActions from './BatchActions.tsx';
-import BatchFields from './BatchFields.tsx';
+import BatchFields, { type BatchKind } from './BatchFields.tsx';
 import ClearableField from './ClearableField.tsx';
 import ContactFields from './ContactFields.tsx';
 import InstallHint from './InstallHint.tsx';
-import PrintSheet, { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
+import PrintSheet, { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
 import ReadNotice from './ReadNotice.tsx';
 import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
 import StyleFields from './StyleFields.tsx';
@@ -73,6 +74,10 @@ export default function QRCodeGenerator() {
   const [network, setNetwork] = useState(EMPTY_NETWORK);
   const [contact, setContact] = useState(EMPTY_CONTACT);
   const [batchText, setBatchText] = useState('');
+  const [batchKind, setBatchKind] = useState<BatchKind>('text');
+  // Whether the names of a list of people go below their codes.
+  const [batchHasNames, setBatchHasNames] = useState(true);
+  const [signHasPassword, setSignHasPassword] = useState(true);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
   // A failed download/copy/share. Tied to the content it happened for, because it can still arrive
@@ -97,9 +102,14 @@ export default function QRCodeGenerator() {
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
   const batch = useMemo(
-    () => (mode === 'batch' ? checkBatch(batchText, baseStyle) : null),
+    () => {
+      if (mode !== 'batch') return null;
+      return batchKind === 'contact'
+        ? checkContactBatch(batchText, baseStyle, batchHasNames)
+        : checkBatch(batchText, baseStyle);
+    },
     // Of the style, only the logo changes how much fits into a code.
-    [mode, batchText, baseStyle.logo],
+    [mode, batchKind, batchText, batchHasNames, baseStyle.logo],
   );
   const list = batch && 'items' in batch ? batch : null;
   const batchItems = list?.items ?? null;
@@ -131,7 +141,7 @@ export default function QRCodeGenerator() {
     setCopied(false);
     setPrintJob(null);
     setReadyFile(null);
-  }, [content, style, batchItems]);
+  }, [content, style, batchItems, signHasPassword]);
 
   useEffect(() => {
     if (!copied) return;
@@ -292,12 +302,27 @@ export default function QRCodeGenerator() {
     window.print();
   };
 
-  const handlePrint = async (perPage: PrintJob['perPage']) => {
+  const handlePrint = async (perPage: PerPage) => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
       const imageUrl = (await renderCode(content, style, PRINT_SIZE[perPage])).toDataURL();
       await print({ imageUrls: Array(perPage).fill(imageUrl), perPage });
+    } catch {
+      setActionError({ content, message: '無法列印，請先「下載 QR Code」再列印圖片。' });
+    }
+  };
+
+  const signTitle = trimInvisible(baseStyle.caption) || '免費 Wi-Fi';
+
+  const handlePrintSign = async (perPage: 1 | 2) => {
+    if (!content || !qrImageUrl) return;
+    setActionError(null);
+    try {
+      const canvas = await renderCode(content, { ...style, caption: '' }, PRINT_SIZE[perPage]);
+      const password = network.open ? null : signHasPassword ? trimInvisible(network.password) : undefined;
+      const sign = { title: signTitle, name: trimInvisible(network.name), password };
+      await print({ sign, imageUrl: canvas.toDataURL(), perPage });
     } catch {
       setActionError({ content, message: '無法列印，請先「下載 QR Code」再列印圖片。' });
     }
@@ -340,6 +365,17 @@ export default function QRCodeGenerator() {
       setActionError({ content, message: '圖片檔產生失敗，請再試一次。' });
     }
   };
+
+  const printButton = (onClick: () => void, text: string) => (
+    <button type="button" onClick={onClick} aria-label={`列印，${text}`} className={TEXT_BUTTON}>
+      {text}
+    </button>
+  );
+  const dot = (
+    <span className="mx-2" aria-hidden="true">
+      ·
+    </span>
+  );
 
   const styleFields = (
     <StyleFields
@@ -418,7 +454,15 @@ export default function QRCodeGenerator() {
               ) : (
                 <BatchFields
                   text={batchText}
-                  onChange={setBatchText}
+                  onChange={(value) => {
+                    // Only once, so that the choice can still be changed.
+                    if (!hasContactHeadings(batchText) && hasContactHeadings(value)) setBatchKind('contact');
+                    setBatchText(value);
+                  }}
+                  kind={batchKind}
+                  onKindChange={setBatchKind}
+                  hasNames={batchHasNames}
+                  onHasNamesChange={setBatchHasNames}
                   invalid={!!inputError}
                   items={batchItems}
                   skippedHeader={!!list?.skippedHeader}
@@ -626,28 +670,44 @@ export default function QRCodeGenerator() {
                       <div className="space-y-2 pointer-coarse:space-y-0">
                         {!inAppBrowser && (
                           // The browsers inside other apps cannot print.
-                          <p className="text-[#6b6b6b] text-sm text-center">
-                            直接列印 A4：
-                            <button
-                              type="button"
-                              onClick={() => handlePrint(1)}
-                              aria-label="列印，整頁一個"
-                              className={TEXT_BUTTON}
-                            >
-                              整頁一個
-                            </button>
-                            <span className="mx-2" aria-hidden="true">
-                              ·
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handlePrint(4)}
-                              aria-label="列印，一頁四個"
-                              className={TEXT_BUTTON}
-                            >
-                              一頁四個
-                            </button>
-                          </p>
+                          <>
+                            <p className="text-[#6b6b6b] text-sm text-center">
+                              直接列印 A4：
+                              {printButton(() => handlePrint(1), '整頁一個')}
+                              {dot}
+                              {printButton(() => handlePrint(4), '一頁四個')}
+                            </p>
+                            <p className="text-[#6b6b6b] text-sm text-center">
+                              小標籤：
+                              {printButton(() => handlePrint(12), '一頁 12 個')}
+                              {dot}
+                              {printButton(() => handlePrint(24), '一頁 24 個')}
+                            </p>
+                            {mode === 'wifi' && (
+                              <div className="text-[#6b6b6b] text-sm text-center">
+                                <p>
+                                  Wi-Fi 告示牌：
+                                  {printButton(() => handlePrintSign(1), '整頁一張')}
+                                  {dot}
+                                  {printButton(() => handlePrintSign(2), '一頁兩張')}
+                                </p>
+                                {!network.open && (
+                                  <label className="inline-flex items-center gap-2 py-1 pointer-coarse:min-h-11 text-[#333333] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={signHasPassword}
+                                      onChange={(e) => setSignHasPassword(e.target.checked)}
+                                      className="w-4 h-4 shrink-0 accent-[#1a1a1a]"
+                                    />
+                                    告示牌上印出密碼
+                                  </label>
+                                )}
+                                <p className="text-xs">
+                                  標題是「{signTitle}」，可在「QR Code 下方的文字」修改。
+                                </p>
+                              </div>
+                            )}
+                          </>
                         )}
                         <p className="text-[#6b6b6b] text-sm text-center">
                           要印海報或招牌？{' '}

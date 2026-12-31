@@ -580,7 +580,7 @@ test('caption: is part of every file and stays clear of the code', async ({ page
   expect(PNG.sync.read((await download(page)).data).height).toBe(1024);
 });
 
-test('printing: one or four codes on a single page, without the rest of the site', async ({ page }) => {
+test('printing: one or several codes on a single page, without the rest of the site', async ({ page }) => {
   await page.addInitScript(() => {
     window.print = () => document.documentElement.setAttribute('data-printed', '');
   });
@@ -588,7 +588,12 @@ test('printing: one or four codes on a single page, without the rest of the site
   await input(page).fill('print me');
   await styleSummary(page).click();
   await caption(page).fill('掃我');
-  for (const [name, copies] of [['列印，整頁一個', 1], ['列印，一頁四個', 4]] as const) {
+  for (const [name, copies] of [
+    ['列印，整頁一個', 1],
+    ['列印，一頁四個', 4],
+    ['列印，一頁 12 個', 12],
+    ['列印，一頁 24 個', 24],
+  ] as const) {
     await page.getByRole('button', { name }).click();
     await expect(page.locator('html[data-printed]')).toBeAttached();
     await page.evaluate(() => document.documentElement.removeAttribute('data-printed'));
@@ -1184,4 +1189,110 @@ test('without the reader, everything else still works and no false alarm appears
   expect(decode((await download(page)).data)).toBe('abc');
   await page.waitForTimeout(500);
   await expect(page.getByRole('status')).toHaveText('已產生 QR Code。');
+});
+
+/** Presses a button for printing and returns the number of pages. The sheet stays visible. */
+async function printPages(page: Page, button: string) {
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute('data-printed');
+    window.print = () => document.documentElement.setAttribute('data-printed', '');
+  });
+  await page.getByRole('button', { name: button }).click();
+  await expect(page.locator('html[data-printed]')).toBeAttached();
+  await page.emulateMedia({ media: 'print' });
+  const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
+  return pdf.match(/\/Type\s*\/Page\b/g)!.length;
+}
+
+test('Wi-Fi sign: prints the title, name and password next to the code', async ({ page }) => {
+  await page.goto('');
+  await wifiMode(page).click();
+  await wifiName(page).fill('Cafe');
+  await wifiPassword(page).fill('coffee2026');
+  const sheet = page.locator('#print-sheet');
+  for (const [button, copies] of [['列印，整頁一張', 1], ['列印，一頁兩張', 2]] as const) {
+    expect(await printPages(page, button)).toBe(1);
+    await expect(sheet.getByText('免費 Wi-Fi', { exact: true })).toHaveCount(copies);
+    await expect(sheet.getByText('Cafe', { exact: true })).toHaveCount(copies);
+    await expect(sheet.getByText('coffee2026', { exact: true })).toHaveCount(copies);
+    const images = await sheet.getByRole('presentation').all();
+    expect(images).toHaveLength(copies);
+    for (const image of images) expect(decode(await image.screenshot())).toBe('WIFI:T:WPA;S:Cafe;P:coffee2026;;');
+  }
+
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByLabel('告示牌上印出密碼').uncheck();
+  // The old sheet, which still has the password, must not be left behind.
+  await expect(sheet).toHaveCount(0);
+  await styleSummary(page).click();
+  await caption(page).fill('訪客專用');
+  await printPages(page, '列印，整頁一張');
+  await expect(sheet).toContainText('訪客專用');
+  await expect(sheet).not.toContainText('密碼');
+
+  // The longest values still fit on one page.
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByLabel('告示牌上印出密碼').check();
+  await caption(page).fill('測'.repeat(30));
+  await wifiName(page).fill('W'.repeat(32));
+  await wifiPassword(page).fill('W'.repeat(63));
+  for (const button of ['列印，整頁一張', '列印，一頁兩張']) {
+    expect(await printPages(page, button)).toBe(1);
+    expect(await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  }
+
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByLabel('這個網路沒有密碼').check();
+  await expect(page.getByLabel('告示牌上印出密碼')).toHaveCount(0);
+  await printPages(page, '列印，整頁一張');
+  await expect(sheet).toContainText('不需要密碼');
+});
+
+test('batch: serial numbers become a list, which prints as small labels', async ({ page }) => {
+  await page.goto('');
+  await batchMode(page).click();
+  await page.getByText('自動產生連號').click();
+  const add = page.getByRole('button', { name: '加入清單' });
+  await add.click();
+  await expect(page.getByRole('alert')).toHaveText('請輸入網址或文字。');
+  await page.getByLabel('網址或文字的格式').fill('https://example.com/t/{編號}');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByLabel('下方文字的格式').fill('第 {編號} 桌');
+  await page.getByRole('textbox', { name: '到', exact: true }).fill('24');
+  await add.click();
+  await expect(page.getByText('共 24 個')).toBeVisible();
+  // More numbers go to the end.
+  await page.getByRole('textbox', { name: '從', exact: true }).fill('25');
+  await page.getByRole('textbox', { name: '到', exact: true }).fill('26');
+  await add.click();
+  await expect(page.getByText('共 26 個')).toBeVisible();
+
+  expect(await printPages(page, '列印全部，一頁 24 個')).toBe(2);
+  const codes = await page.locator('#print-sheet img').all();
+  expect(codes).toHaveLength(26);
+  for (const i of [0, 23, 25]) expect(decode(await codes[i].screenshot())).toBe(`https://example.com/t/${i + 1}`);
+  expect(await printPages(page, '列印全部，一頁 12 個')).toBe(3);
+});
+
+test('batch: a list of people becomes contact cards', async ({ page }) => {
+  await page.goto('');
+  await batchMode(page).click();
+  // The headings are enough to recognise it.
+  await batchInput(page).fill('姓名\t手機\t職稱\n王小明\t912345678\t經理\n陳小華\t0987654321\t設計師');
+  await expect(page.getByLabel('批次製作電子名片')).toBeChecked();
+  await expect(page.getByRole('status')).toContainText('第 2 行的電話少了開頭的 0，已自動補上。');
+  await expect(page.getByRole('list', { name: '批次清單' })).toContainText('王小明 · 0912345678 · 經理');
+
+  const files = unzipSync(new Uint8Array((await download(page, batchButton(page))).data));
+  expect(Object.keys(files)).toEqual(['1-王小明.png', '2-陳小華.png']);
+  const card = Buffer.from(files['1-王小明.png']);
+  expect(decode(card)).toBe('BEGIN:VCARD\nVERSION:3.0\nN:王小明;;;;\nFN:王小明\nTITLE:經理\nTEL;TYPE=CELL:0912345678\nEND:VCARD');
+  expect(PNG.sync.read(card).height).toBeGreaterThan(1024);
+
+  await page.getByLabel('在 QR Code 下方印出姓名').uncheck();
+  const plain = unzipSync(new Uint8Array((await download(page, batchButton(page))).data));
+  expect(PNG.sync.read(Buffer.from(plain['1-王小明.png'])).height).toBe(1024);
+  await page.getByLabel('批次製作網址或文字').check();
+  await expect(page.getByLabel('批次製作網址或文字')).toBeChecked();
 });

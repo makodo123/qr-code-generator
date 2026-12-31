@@ -14,7 +14,7 @@ interface ClearableFieldProps {
   rows?: number;
   autoComplete?: string;
   /** Which keyboard phones show. */
-  inputMode?: 'tel' | 'email' | 'url';
+  inputMode?: 'tel' | 'email' | 'url' | 'numeric';
   maxLength?: number;
   invalid: boolean;
 }

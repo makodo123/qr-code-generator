@@ -8,7 +8,7 @@
 
 <img src="docs/screenshot.png" alt="電腦版畫面：左邊填資料和調整外觀，右邊顯示 QR Code 和下載按鈕" width="620"> <img src="docs/screenshot-phone.png" alt="手機版畫面：製作 Wi-Fi 的 QR Code" width="200">
 
-*A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download and printing. Also reads existing codes from images, and test-scans every result. Installable as an app and works offline. Built with React, TypeScript and Vite.*
+*A free, fully client-side QR code generator with a Traditional Chinese UI: links, text, Wi-Fi, contact cards and batches from a spreadsheet, with custom colours and logos, PNG/SVG download, and printing as posters, labels or Wi-Fi signs. Also reads existing codes from images, and test-scans every result. Installable as an app and works offline. Built with React, TypeScript and Vite.*
 
 ## 功能
 
@@ -18,6 +18,8 @@
 - **Wi-Fi QR Code：** 填入網路名稱和密碼，用手機相機掃描就能連線；支援沒有密碼和隱藏的網路
 - **電子名片：** 填入姓名和聯絡方式，用手機相機掃描就能加入聯絡人（vCard 3.0 格式）；支援瀏覽器自動填入
 - **批次產生：** 從 Excel 貼上「文字」和「網址」兩欄，一次產生最多 200 個，打包成 ZIP 下載，或直接列印成每桌一張的桌牌
+- **自動連號：** 不必開 Excel，填入網址格式和編號範圍（例如 1 到 50），就能產生整份清單
+- **批次電子名片：** 從 Excel 貼上姓名、手機、Email、公司、職稱等欄位，一次做好全公司的名片
 
 - **讀取現有的 QR Code：** 選一張圖片或截圖，就能看到裡面的內容，並自動填回欄位重新製作。電腦上也可以直接貼上或拖進圖片；一張圖有多個 QR Code 時可以選擇
 
@@ -31,7 +33,8 @@
 
 - **高解析度：** 預覽圖為 600px，下載檔為 1024px 寬的 PNG，內容較多時也掃得到，列印也清楚
 - **SVG 向量檔：** 印海報或招牌時，放多大都不會模糊
-- **直接列印：** 印成 A4 整頁一個，或一頁四個（附裁切線），不必先下載再貼進 Word
+- **直接列印：** 印成 A4 整頁一個，或一頁 4、12、24 個（附裁切線），不必先下載再貼進 Word
+- **Wi-Fi 告示牌：** 印出可以擺在店裡的告示，包含標題、QR Code、網路名稱和密碼（中英對照）；可以選擇不印密碼
 - **複製圖片：** 在電腦上可以直接貼進 LINE、Word 或簡報
 - **手機直接存進相簿：** 支援分享功能的裝置會顯示「分享或儲存圖片」按鈕，iPhone 可選「儲存影像」
 - **自動命名：** 下載的檔案以網站、文字開頭、Wi-Fi 名稱或名片姓名命名，例如 `qrcode-example.com.png`；檔名不會包含 Wi-Fi 密碼
@@ -89,6 +92,21 @@
 
 第一欄的文字會印在 QR Code 下方，標題列會自動略過。也可以直接打字，每行寫成「第 1 桌 https://example.com/table/1」。顏色和 Logo 會套用到每一個。只要有一行有問題，就會指出是第幾行，等修正後才能下載，避免漏掉。
 
+**怎麼做有連續編號的 QR Code？**
+在「批次」點開「自動產生連號」，網址填 `https://example.com/table/{編號}`，下方文字填「第 {編號} 桌」，再填編號範圍，按「加入清單」。從 `001` 開始就會保留三位數。可以重複加入，例如先加 A 區，再加 B 區。
+
+**批次電子名片要怎麼準備資料？**
+在「批次」選「電子名片」，再從 Excel 貼上。連標題列一起貼最方便，欄位順序不拘：
+
+| 姓名 | 手機 | Email | 公司 | 職稱 |
+|---|---|---|---|---|
+| 王小明 | 0912345678 | ming@example.com | 範例公司 | 業務經理 |
+
+也支援公司電話、網站和地址，其他欄位會略過並提醒。沒有標題列時，要依照姓名、手機、Email、公司、職稱、公司電話、網站、地址的順序。Excel 常會去掉電話開頭的 0，會自動補上並告訴你是哪幾行。
+
+**小標籤要用什麼紙？**
+一般 A4 紙印出後沿虛線裁切，或使用整張的 A4 貼紙。一頁 24 個時，每格約 4.6 × 4.1 公分，QR Code 約 3 公分寬，內容越短越好掃。格線沒有對準市售已裁切好的標籤貼紙。列印時請選 A4，縮放比例選 100%。
+
 **什麼時候該去除追蹤碼？**
 從 Facebook 等處複製來的網址常帶有追蹤碼，去除後開啟的網頁不變。但如果 `utm_` 是你自己加來統計有多少人掃描海報的，就應該保留。
 
@@ -116,7 +134,7 @@
 請確認網路名稱和密碼與路由器的設定完全相同，包括大小寫。適用於 WPA、WPA2 和 WPA3 的一般家用或店家網路，不支援需要帳號登入的公司或學校網路，也不支援舊式的 WEP 加密。
 
 **Wi-Fi 的 QR Code 可以公開張貼嗎？**
-拿到圖片的人都看得到密碼，而且之後只能靠更換 Wi-Fi 密碼來收回。店家建議另外開一個訪客網路。
+拿到圖片的人都看得到密碼（告示牌選擇不印密碼時，掃描後仍然讀得到），而且之後只能靠更換 Wi-Fi 密碼來收回。店家建議另外開一個訪客網路。
 
 **電子名片印出去之後，資料可以修改嗎？**
 不行。資料直接存在 QR Code 裡，不需要網路也能讀取，但內容改變時要重新產生。電話如果要給國外的人使用，請加上國碼，例如 `+886 912-345-678`。

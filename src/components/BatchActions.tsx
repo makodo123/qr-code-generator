@@ -6,7 +6,7 @@ import { DOWNLOAD_SIZE, canvasToPng, renderCode, renderSvg } from '../lib/render
 import { saveFile, savesByShareMenu } from '../lib/saveFile.ts';
 import { scanCode } from '../lib/scan.ts';
 import type { CodeStyle } from '../lib/style.ts';
-import { PRINT_SIZE, type PrintJob } from './PrintSheet.tsx';
+import { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
 import { TEXT_BUTTON } from './TrackingNotice.tsx';
 
 interface BatchActionsProps {
@@ -108,13 +108,30 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
       '檔案產生失敗，請減少數量後再試一次。',
     );
 
-  const print = (perPage: PrintJob['perPage']) =>
+  const print = (perPage: PerPage) =>
     run(
       PRINT_SIZE[perPage],
       (canvas) => canvas.toDataURL(),
       (imageUrls) => onPrint({ imageUrls, perPage }),
       '無法列印，請先下載全部，再列印圖片。',
     );
+
+  const printButton = (perPage: PerPage, text: string) => (
+    <button
+      type="button"
+      onClick={() => print(perPage)}
+      aria-disabled={isBusy}
+      aria-label={`列印全部，${text}`}
+      className={TEXT_BUTTON}
+    >
+      {text}
+    </button>
+  );
+  const dot = (
+    <span className="mx-2" aria-hidden="true">
+      ·
+    </span>
+  );
 
   return (
     <div className="w-full space-y-3">
@@ -140,27 +157,15 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
       <div className="space-y-2 pointer-coarse:space-y-0">
         <p className="text-[#6b6b6b] text-sm text-center">
           直接列印 A4：
-          <button
-            type="button"
-            onClick={() => print(1)}
-            aria-disabled={isBusy}
-            aria-label="列印全部，每頁一個"
-            className={TEXT_BUTTON}
-          >
-            每頁一個
-          </button>
-          <span className="mx-2" aria-hidden="true">
-            ·
-          </span>
-          <button
-            type="button"
-            onClick={() => print(4)}
-            aria-disabled={isBusy}
-            aria-label="列印全部，一頁四個"
-            className={TEXT_BUTTON}
-          >
-            一頁四個
-          </button>
+          {printButton(1, '每頁一個')}
+          {dot}
+          {printButton(4, '一頁四個')}
+        </p>
+        <p className="text-[#6b6b6b] text-sm text-center">
+          小標籤：
+          {printButton(12, '一頁 12 個')}
+          {dot}
+          {printButton(24, '一頁 24 個')}
         </p>
         <p className="text-[#6b6b6b] text-sm text-center">
           要印海報或招牌？{' '}
