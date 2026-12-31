@@ -1,4 +1,5 @@
 import { checkContact, type Contact } from './contact.ts';
+import { hasHiddenCharacters } from './qr.ts';
 import { checkWifi, type WifiNetwork } from './wifi.ts';
 
 export const EMPTY_NETWORK: WifiNetwork = { name: '', password: '', open: false, hidden: false };
@@ -43,6 +44,8 @@ function parseWifi(content: string): WifiNetwork | null {
   const { S: name = '', T: type = '', P: password = '', H: hidden = '' } = values;
   const open = /^nopass$/i.test(type) || (!type && !password);
   if (!open && !/^(WPA.*|SAE|)$/i.test(type)) return null;
+  // The fields have a single line and would not show these.
+  if (/\p{Cc}/u.test(name + password)) return null;
   const network = { name, password: open ? '' : password, open, hidden: /^true$/i.test(hidden) };
   // Making a new code removes blanks at the ends. If that changes anything, keep the original.
   const result = checkWifi(network);
@@ -117,6 +120,7 @@ function parseContact(content: string): Contact | null {
  * Wi-Fi or a contact card stays as it is, as text. That gives the same code again.
  */
 export function parseCode(content: string): ParsedCode {
+  if (hasHiddenCharacters(content)) return { mode: 'text', text: content };
   const network = parseWifi(content);
   if (network) return { mode: 'wifi', network };
   const contact = parseContact(content);

@@ -18,7 +18,7 @@ export type ContactResult =
 
 const MIN_PHONE_DIGITS = 3;
 
-const clean = (value: string) => trimInvisible(value).replace(/\s+/g, ' ');
+const clean = (value: string) => trimInvisible(value).replace(/[\s\p{Cc}]+/gu, ' ');
 // Chinese keyboards easily produce full-width digits and "＠", which phones cannot use.
 const cleanHalfWidth = (value: string) => clean(value.normalize('NFKC'));
 const escapeText = (value: string) => value.replace(/[\\;,]/g, '\\$&');

@@ -52,6 +52,13 @@ export function trimInvisible(value: string): string {
   return value.slice(start, end);
 }
 
+// Control characters except line breaks and tabs, and characters that are invisible or change the
+// direction of text. Not the ones that emoji consist of.
+const HIDDEN = /[\0-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\xAD\u200B\u200E\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/;
+
+/** Whether the text can look different from what it is. That is a trick to disguise addresses. */
+export const hasHiddenCharacters = (value: string) => HIDDEN.test(value);
+
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
 const formatNumber = (value: number) => value.toLocaleString('zh-TW');
 
