@@ -1086,6 +1086,17 @@ test('reading: with several codes in the picture, one can be chosen', async ({ p
   await expect(readResult(page)).toBeFocused();
 });
 
+test('reading: understands the compact format for Japanese characters', async ({ page }) => {
+  const shiftJis: Record<string, number> = { 日: 0x93fa, 本: 0x967b, 語: 0x8cea };
+  const buffer = await QRCode.toBuffer([{ data: '日本語', mode: 'kanji' }], {
+    width: 300,
+    toSJISFunc: (character) => shiftJis[character],
+  });
+  await page.goto('');
+  await readInput(page).setInputFiles({ name: 'code.png', mimeType: 'image/png', buffer });
+  await expect(input(page)).toHaveValue('日本語');
+});
+
 test('reading: problems are explained and nothing is overwritten', async ({ page }) => {
   await page.goto('');
   await readInput(page).setInputFiles(pngFile(300, 300, [255, 255, 255]));
