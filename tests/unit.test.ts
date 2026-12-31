@@ -15,6 +15,7 @@ import {
   MAX_CHARS,
   checkContent,
   detectInAppBrowser,
+  hasHiddenCharacters,
   qrOptions,
   trimInvisible,
 } from '../src/lib/qr.ts';
@@ -578,6 +579,10 @@ test('parseCode: keeps everything as text that would lose details in the fields'
     'BEGIN:VCARD\nFN:Amy\nTEL;FAX:0212345678\nEND:VCARD',
     'BEGIN:VCARD\nnonsense\nEND:VCARD',
     'BEGIN:VCALENDAR\nEND:VCALENDAR',
+    // Not visible in the fields
+    'WIFI:T:WPA;S:Cafe\nX;P:12345678;;',
+    'WIFI:T:WPA;S:Cafe\u202Eeerf;P:12345678;;',
+    'BEGIN:VCARD\nFN:Amy\x85TEL:119\nTEL:0912345678\nEND:VCARD',
   ]) {
     assert.deepEqual(parseCode(content), { mode: 'text', text: content });
   }
@@ -680,4 +685,24 @@ test('checkContactBatch: stops at problems and says where they are', () => {
 
   const twice = checkContactBatch('a\t0912345678\nb\t0912345678\na\t0912345678');
   assert.deepEqual('warnings' in twice && twice.warnings, ['第 3 行和前面的人資料相同。']);
+});
+
+test('hasHiddenCharacters: finds what can disguise an address, but accepts normal text', () => {
+  for (const text of ['https://evil.example/\u202Emoc.elpmaxe', 'https://exam\u200Bple.com', 'a\u00ADb', 'a\0b', 'a\x85b', 'a\uFEFFb']) {
+    assert.ok(hasHiddenCharacters(text), JSON.stringify(text));
+  }
+  for (const text of ['第一行\r\n第二行\tb', '👨‍👩‍👧 ❤️ 🏳️‍🌈', '\u3000全形　空白', 'é ü ñ', 'שלום', 'مرحبا']) {
+    assert.ok(!hasHiddenCharacters(text), JSON.stringify(text));
+  }
+});
+
+test('checkContact: control characters cannot start a new line of the card', () => {
+  const result = checkContact({ ...EMPTY_CONTACT, name: 'Amy\x85TEL:119', mobile: '0912\n345678', title: 'a\0\u2028b' });
+  assert.ok('content' in result);
+  assert.equal(result.content, 'BEGIN:VCARD\nVERSION:3.0\nN:Amy TEL:119;;;;\nFN:Amy TEL:119\nTITLE:a b\nTEL;TYPE=CELL:0912 345678\nEND:VCARD');
+});
+
+test('checkBatch warns about invisible characters inside an address', () => {
+  const result = checkBatch('https://a.tw/1\nhttps://a\u200B.tw/2\n\u200Bhttps://a.tw/3\u200B');
+  assert.deepEqual('warnings' in result && result.warnings, ['第 2 行含有看不見的特殊字元，網址可能會打不開。']);
 });

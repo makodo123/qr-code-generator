@@ -1097,6 +1097,17 @@ test('reading: understands the compact format for Japanese characters', async ({
   await expect(input(page)).toHaveValue('日本語');
 });
 
+test('reading: warns about invisible characters that disguise an address', async ({ page }) => {
+  const warning = page.getByText(/內容含有看不見的特殊字元/);
+  await page.goto('');
+  await readInput(page).setInputFiles(await codePicture('https://evil.example/\u202Emoc.elpmaxe//:sptth'));
+  await expect(warning).toBeVisible();
+  await input(page).fill('https://example.com');
+  await expect(warning).toHaveCount(0);
+  await input(page).fill('https://exam\u200Bple.com');
+  await expect(warning).toBeVisible();
+});
+
 test('reading: problems are explained and nothing is overwritten', async ({ page }) => {
   await page.goto('');
   await readInput(page).setInputFiles(pngFile(300, 300, [255, 255, 255]));

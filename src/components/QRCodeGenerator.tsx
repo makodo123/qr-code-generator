@@ -7,7 +7,7 @@ import { useIsWide } from '../lib/device.ts';
 import { checkContactBatch, hasContactHeadings } from '../lib/contactBatch.ts';
 import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
 import { EMPTY_CONTACT, EMPTY_NETWORK, parseCode } from '../lib/parseCode.ts';
-import { checkContent, detectInAppBrowser, trimInvisible } from '../lib/qr.ts';
+import { checkContent, detectInAppBrowser, hasHiddenCharacters, trimInvisible } from '../lib/qr.ts';
 import { DOWNLOAD_SIZE, canReadCanvas, canvasToPng, renderCode, renderPng, renderSvg } from '../lib/render.ts';
 import { saveFile, savesByShareMenu, shareFile } from '../lib/saveFile.ts';
 import { scanCode, type ScanResult } from '../lib/scan.ts';
@@ -483,6 +483,11 @@ export default function QRCodeGenerator() {
                 )}
                 {colorProblem && (
                   <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
+                )}
+                {mode === 'text' && hasHiddenCharacters(content) && (
+                  <p className="mt-3 text-amber-700 text-sm text-center">
+                    內容含有看不見的特殊字元，畫面上看到的可能和實際不同。如果是網址，請先確認來源再使用。
+                  </p>
                 )}
                 {list?.warnings.map((warning) => (
                   <p key={warning} className="mt-3 text-amber-700 text-sm text-center">

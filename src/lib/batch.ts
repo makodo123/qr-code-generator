@@ -1,5 +1,5 @@
 import { batchFileName } from './fileName.ts';
-import { checkContent, trimInvisible } from './qr.ts';
+import { checkContent, hasHiddenCharacters, trimInvisible } from './qr.ts';
 import { DEFAULT_STYLE, MAX_CAPTION, type CodeStyle } from './style.ts';
 
 export const MAX_BATCH = 200;
@@ -63,6 +63,10 @@ function findWarnings(rows: { number: number; content: string }[]): string[] {
   const plainWarnings =
     plain.length < rows.length ? plain.map(({ number }) => `第 ${number} 行沒有網址，掃描後只會看到文字。`) : [];
 
+  const hidden = rows
+    .filter(({ content }) => hasHiddenCharacters(content))
+    .map(({ number }) => `第 ${number} 行含有看不見的特殊字元，網址可能會打不開。`);
+
   const firstLine = new Map<string, number>();
   const duplicates: string[] = [];
   for (const { number, content } of rows) {
@@ -70,7 +74,7 @@ function findWarnings(rows: { number: number; content: string }[]): string[] {
     if (earlier) duplicates.push(`第 ${number} 行和第 ${earlier} 行的內容相同。`);
     else firstLine.set(content, number);
   }
-  return [...summarize(plainWarnings), ...summarize(duplicates)];
+  return [...summarize(plainWarnings), ...summarize(hidden), ...summarize(duplicates)];
 }
 
 /**
