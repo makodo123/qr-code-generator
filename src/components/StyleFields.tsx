@@ -3,7 +3,7 @@ import { ChevronDown, Type } from 'lucide-react';
 import { LOGO_TYPES, loadLogo } from '../lib/loadLogo.ts';
 import { DEFAULT_STYLE, MAX_CAPTION, type CodeStyle } from '../lib/style.ts';
 import ClearableField from './ClearableField.tsx';
-import { TEXT_BUTTON } from './TrackingNotice.tsx';
+import { TEXT_BUTTON } from './SuggestionNotice.tsx';
 
 interface StyleFieldsProps {
   style: CodeStyle;

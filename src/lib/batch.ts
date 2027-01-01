@@ -1,3 +1,4 @@
+import { suggestAddress } from './address.ts';
 import { batchFileName } from './fileName.ts';
 import { checkContent, hasHiddenCharacters, trimInvisible } from './qr.ts';
 import { DEFAULT_STYLE, MAX_CAPTION, type CodeStyle } from './style.ts';
@@ -59,7 +60,14 @@ function findWarnings(rows: { number: number; content: string }[]): string[] {
   const summarize = (found: string[]) =>
     found.length > 1 ? [`${found[0]}（另有 ${found.length - 1} 行也是）`] : found;
 
-  const plain = rows.filter(({ content }) => !isWebsite(content));
+  const brokenWarnings: string[] = [];
+  const plain = [];
+  for (const row of rows) {
+    const suggestion = suggestAddress(row.content);
+    if (suggestion) {
+      brokenWarnings.push(`第 ${row.number} 行的網址開頭不對，掃描後可能打不開，應該是「${suggestion.address}」。`);
+    } else if (!isWebsite(row.content)) plain.push(row);
+  }
   const plainWarnings =
     plain.length < rows.length ? plain.map(({ number }) => `第 ${number} 行沒有網址，掃描後只會看到文字。`) : [];
 
@@ -74,7 +82,7 @@ function findWarnings(rows: { number: number; content: string }[]): string[] {
     if (earlier) duplicates.push(`第 ${number} 行和第 ${earlier} 行的內容相同。`);
     else firstLine.set(content, number);
   }
-  return [...summarize(plainWarnings), ...summarize(hidden), ...summarize(duplicates)];
+  return [...summarize(brokenWarnings), ...summarize(plainWarnings), ...summarize(hidden), ...summarize(duplicates)];
 }
 
 /**

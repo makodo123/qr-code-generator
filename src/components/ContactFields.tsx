@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { Briefcase, Building2, Globe, Mail, MapPin, Phone, Smartphone, User } from 'lucide-react';
 import type { Contact } from '../lib/contact.ts';
 import ClearableField from './ClearableField.tsx';
-import { TEXT_BUTTON } from './TrackingNotice.tsx';
+import { TEXT_BUTTON } from './SuggestionNotice.tsx';
 
 // autoComplete lets the browser fill in the user's own details, the usual case for a card.
 const FIELDS = [

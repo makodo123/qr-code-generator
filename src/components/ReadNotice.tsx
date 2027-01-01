@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { TEXT_BUTTON } from './TrackingNotice.tsx';
+import { TEXT_BUTTON } from './SuggestionNotice.tsx';
 
 interface ReadNoticeProps {
   /** Something went wrong. */
