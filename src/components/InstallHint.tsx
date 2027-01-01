@@ -1,6 +1,6 @@
 import { ChevronDown, Smartphone } from 'lucide-react';
 import { isInstalled, isIos, useInstall } from '../lib/device.ts';
-import { TEXT_BUTTON } from './TrackingNotice.tsx';
+import { TEXT_BUTTON } from './SuggestionNotice.tsx';
 
 /** How to put the site on the home screen. Shows nothing where that is not possible. */
 export default function InstallHint({ inAppBrowser }: { inAppBrowser: boolean }) {

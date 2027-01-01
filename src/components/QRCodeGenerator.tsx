@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { suggestAddress } from '../lib/address.ts';
 import { checkBatch } from '../lib/batch.ts';
 import { checkContact } from '../lib/contact.ts';
 import { useIsWide } from '../lib/device.ts';
@@ -23,7 +24,7 @@ import ContactFields from './ContactFields.tsx';
 import InstallHint from './InstallHint.tsx';
 import PrintSheet, { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
 import ReadNotice from './ReadNotice.tsx';
-import TrackingNotice, { TEXT_BUTTON } from './TrackingNotice.tsx';
+import SuggestionNotice, { TEXT_BUTTON } from './SuggestionNotice.tsx';
 import StyleFields from './StyleFields.tsx';
 import WifiFields from './WifiFields.tsx';
 
@@ -66,11 +67,13 @@ function canCopyImages(): boolean {
   );
 }
 
+const shorten = (address: string) => (address.length > 60 ? `${address.slice(0, 60)}…` : address);
+
 export default function QRCodeGenerator() {
   const [mode, setMode] = useState<Mode>('text');
   const [text, setText] = useState('');
-  // The text before its tracking parameters were removed, until it is edited again.
-  const [textWithTracking, setTextWithTracking] = useState<string | null>(null);
+  // The text before a suggested change was made, until it is edited again.
+  const [lastTextChange, setTextChange] = useState<{ before: string; message: string } | null>(null);
   const [network, setNetwork] = useState(EMPTY_NETWORK);
   const [contact, setContact] = useState(EMPTY_CONTACT);
   const [batchText, setBatchText] = useState('');
@@ -126,7 +129,12 @@ export default function QRCodeGenerator() {
     [baseStyle, firstCaption],
   );
   const tracking = mode === 'text' ? findTracking(content) : null;
-  const trackingRemoved = mode === 'text' && textWithTracking !== null;
+  const suggestion = mode === 'text' ? suggestAddress(content) : null;
+  const textChange = mode === 'text' ? lastTextChange : null;
+  const changeText = (value: string, message: string) => {
+    setTextChange({ before: text, message });
+    setText(value);
+  };
   const colorProblem = qrImageUrl ? colorWarning(style) : null;
   const inputError = 'error' in entered ? entered.error : error;
   const fileName = () => {
@@ -234,14 +242,14 @@ export default function QRCodeGenerator() {
       restore: () => {
         setMode(mode);
         setText(text);
-        setTextWithTracking(textWithTracking);
+        setTextChange(lastTextChange);
         setNetwork(network);
         setContact(contact);
         setBeforeReading(null);
       },
     });
     setMode(parsed.mode);
-    setTextWithTracking(null);
+    setTextChange(null);
     if (parsed.mode === 'wifi') setNetwork(parsed.network);
     else if (parsed.mode === 'contact') setContact(parsed.contact);
     else setText(parsed.text);
@@ -438,7 +446,7 @@ export default function QRCodeGenerator() {
                   value={text}
                   onChange={edit((value) => {
                     setText(value);
-                    setTextWithTracking(null);
+                    setTextChange(null);
                   })}
                   placeholder="輸入網址或文字，例如 https://example.com"
                   invalid={!!inputError}
@@ -458,6 +466,7 @@ export default function QRCodeGenerator() {
                     // Only once, so that the choice can still be changed.
                     if (!hasContactHeadings(batchText) && hasContactHeadings(value)) setBatchKind('contact');
                     setBatchText(value);
+                    reader.reset();
                   }}
                   kind={batchKind}
                   onKindChange={setBatchKind}
@@ -471,7 +480,7 @@ export default function QRCodeGenerator() {
               <div id="qr-status" role="status" aria-live="polite">
                 {qrImageUrl && <p className="sr-only">已產生 QR Code。</p>}
                 {copied && <p className="sr-only">已複製圖片。</p>}
-                {trackingRemoved && <p className="sr-only">已去除追蹤碼。</p>}
+                {textChange && <p className="sr-only">{textChange.message}</p>}
                 {inputError && <p className="mt-3 text-red-600 text-sm text-center">{inputError}</p>}
                 {reader.isReading && <p className="mt-3 text-[#6b6b6b] text-sm text-center">讀取圖片中…</p>}
                 {(scanResult === 'unreadable' || scanResult === 'codeInLogo') && (
@@ -508,18 +517,36 @@ export default function QRCodeGenerator() {
                   onUndo={beforeReading?.canUndo ? beforeReading.restore : null}
                 />
               )}
-              {(tracking || trackingRemoved) && (
-                <TrackingNotice
-                  names={tracking?.names ?? null}
-                  onRemove={() => {
-                    setTextWithTracking(text);
-                    setText(tracking!.cleaned);
-                  }}
-                  onUndo={() => {
-                    setText(textWithTracking!);
-                    setTextWithTracking(null);
-                  }}
-                />
+              {/* One after the other, because each changes the same text. */}
+              {suggestion ? (
+                <SuggestionNotice
+                  action={`改成 ${shorten(suggestion.address)}`}
+                  onAction={() => changeText(suggestion.address, '已修正網址。')}
+                >
+                  {suggestion.problem === 'missing'
+                    ? '網址少了開頭的 https://，有些手機掃描後不會直接開啟。'
+                    : '網址的開頭寫錯了，掃描後可能打不開。'}
+                </SuggestionNotice>
+              ) : tracking ? (
+                <SuggestionNotice action="去除追蹤碼" onAction={() => changeText(tracking.cleaned, '已去除追蹤碼。')}>
+                  網址帶有追蹤碼（{tracking.names.slice(0, 3).join('、')}
+                  {tracking.names.length > 3 && ` 等 ${tracking.names.length} 個`}
+                  ），去除後更好掃，開啟的網頁不變。
+                  {/* Shops add these on purpose to count how many people scanned a poster. */}
+                  {tracking.names.some((name) => name.startsWith('utm_')) && '若是自己加來統計成效的，請保留。'}
+                </SuggestionNotice>
+              ) : (
+                textChange && (
+                  <SuggestionNotice
+                    action="復原"
+                    onAction={() => {
+                      setText(textChange.before);
+                      setTextChange(null);
+                    }}
+                  >
+                    {textChange.message}
+                  </SuggestionNotice>
+                )
               )}
               {isWide && <div className="mt-4">{styleFields}</div>}
             </div>
@@ -532,7 +559,7 @@ export default function QRCodeGenerator() {
                   <img src={qrImageUrl} alt="產生的 QR Code" className="w-[200px] lg:w-[240px] h-auto" />
                   {/* Always the same height, so that nothing moves when the result arrives. */}
                   <p className="h-4 flex items-center justify-center gap-1 text-xs text-green-800">
-                    {scanResult === 'readable' && !colorProblem && !isDense && (
+                    {scanResult === 'readable' && !colorProblem && !isDense && !suggestion && (
                       <>
                         <Check className="w-3 h-3" aria-hidden="true" />
                         已試掃，可以讀取

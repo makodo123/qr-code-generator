@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
+import { suggestAddress } from '../src/lib/address.ts';
 import { MAX_BATCH, checkBatch } from '../src/lib/batch.ts';
 import { checkContact } from '../src/lib/contact.ts';
 import { checkContactBatch, hasContactHeadings } from '../src/lib/contactBatch.ts';
@@ -705,4 +706,57 @@ test('checkContact: control characters cannot start a new line of the card', () 
 test('checkBatch warns about invisible characters inside an address', () => {
   const result = checkBatch('https://a.tw/1\nhttps://a\u200B.tw/2\n\u200Bhttps://a.tw/3\u200B');
   assert.deepEqual('warnings' in result && result.warnings, ['第 2 行含有看不見的特殊字元，網址可能會打不開。']);
+});
+
+test('suggestAddress: repairs the beginning of an address', () => {
+  for (const [text, address, problem] of [
+    ['example.com', 'https://example.com', 'missing'],
+    ['www.example.museum/a?b=1#c', 'https://www.example.museum/a?b=1#c', 'missing'],
+    ['shop.example.com.tw:8080/菜單', 'https://shop.example.com.tw:8080/菜單', 'missing'],
+    ['httpbin.org', 'https://httpbin.org', 'missing'],
+    ['https：//example．com／a', 'https://example.com/a', 'wrong'],
+    ['https://。example.com', null, null],
+    ['https:／／example。com', 'https://example.com', 'wrong'],
+    ['https:/example.com', 'https://example.com', 'wrong'],
+    ['http//example.com', 'http://example.com', 'wrong'],
+    ['HTTPS;//example.com', 'https://example.com', 'wrong'],
+    ['https:example.com', 'https://example.com', 'wrong'],
+    ['https://https://example.com/a', 'https://example.com/a', 'wrong'],
+  ] as const) {
+    assert.deepEqual(suggestAddress(text), address && { address, problem }, text);
+  }
+});
+
+test('suggestAddress: leaves everything else alone', () => {
+  for (const text of [
+    '',
+    'https://example.com',
+    'HTTP://example.com/a',
+    'http://192.168.1.1/',
+    'https://example.com/?url=https://a.com',
+    'readme.md',
+    'photo.jpg',
+    'ming@example.com',
+    'mailto:ming@example.com',
+    'WIFI:T:WPA;S:a.com;P:12345678;;',
+    '3.50',
+    '下午 3.30 見',
+    '請看 example.com',
+    'https',
+    'a'.repeat(3000) + '.com',
+  ]) {
+    assert.equal(suggestAddress(text), null, text.slice(0, 50));
+  }
+});
+
+test('lists explain addresses with mistakes and missing separators', () => {
+  const batch = checkBatch('第 1 桌\texample.com/1\n第 2 桌\thttps：//example.com/2\n第 3 桌\thttps://example.com/3\n第 4 桌\tabc');
+  assert.deepEqual('warnings' in batch && batch.warnings, [
+    '第 1 行的網址開頭不對，掃描後可能打不開，應該是「https://example.com/1」。（另有 1 行也是）',
+    '第 4 行沒有網址，掃描後只會看到文字。',
+  ]);
+  const people = checkContactBatch('王小明 0912345678');
+  assert.equal('error' in people && people.error, '第 1 行：姓名、電話等資料之間請用逗號隔開。');
+  const incomplete = checkContactBatch('Amy Lee');
+  assert.equal('error' in incomplete && incomplete.error, '第 1 行：請再輸入電話、Email 或其他資料。');
 });

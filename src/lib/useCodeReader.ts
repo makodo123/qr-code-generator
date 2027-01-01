@@ -44,21 +44,29 @@ export function useCodeReader(isEnabled: boolean) {
       e.preventDefault();
       readFile(file);
     };
-    // Without this, the browser leaves the page to show a dropped file.
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [isEnabled]);
+
+  // Always, because without this the browser leaves the page to show a dropped file, and everything
+  // that was entered is gone.
+  useEffect(() => {
     const onDragOver = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
     };
     const onDrop = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes('Files')) return;
       e.preventDefault();
+      if (!isEnabled) {
+        setFound({ error: '這裡不能拖進檔案。請在 Excel 選取儲存格並複製，再貼到輸入框。' });
+        return;
+      }
       const file = firstImage(e.dataTransfer) ?? e.dataTransfer.files[0];
       if (file) readFile(file);
     };
-    document.addEventListener('paste', onPaste);
     document.addEventListener('dragover', onDragOver);
     document.addEventListener('drop', onDrop);
     return () => {
-      document.removeEventListener('paste', onPaste);
       document.removeEventListener('dragover', onDragOver);
       document.removeEventListener('drop', onDrop);
     };

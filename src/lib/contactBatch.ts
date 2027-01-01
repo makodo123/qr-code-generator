@@ -91,7 +91,9 @@ export function checkContactBatch(text: string, style = DEFAULT_STYLE, withNames
     }
     const card = checkContact(contact);
     if (!('content' in card)) {
-      problems.push(`第 ${number} 行：${'hint' in card ? card.hint : ''}。`);
+      const isUnseparated = cells.length === 1 && /\S\s+\S*[\d@]/.test(cells[0]);
+      const problem = isUnseparated ? '姓名、電話等資料之間請用逗號隔開' : card.hint;
+      problems.push(`第 ${number} 行：${problem}。`);
       continue;
     }
     const result = checkOnce(card.content, style);

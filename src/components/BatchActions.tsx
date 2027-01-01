@@ -7,7 +7,7 @@ import { saveFile, savesByShareMenu } from '../lib/saveFile.ts';
 import { scanCode } from '../lib/scan.ts';
 import type { CodeStyle } from '../lib/style.ts';
 import { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
-import { TEXT_BUTTON } from './TrackingNotice.tsx';
+import { TEXT_BUTTON } from './SuggestionNotice.tsx';
 
 interface BatchActionsProps {
   items: BatchItem[];

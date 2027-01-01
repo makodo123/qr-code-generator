@@ -1318,3 +1318,48 @@ test('batch: a list of people becomes contact cards', async ({ page }) => {
   await page.getByLabel('批次製作網址或文字').check();
   await expect(page.getByLabel('批次製作網址或文字')).toBeChecked();
 });
+
+test('an address with a mistake at the beginning is explained and can be repaired', async ({ page }) => {
+  await page.goto('');
+  await input(page).fill('https：//example．com/?fbclid=1');
+  await expect(page.getByText('網址的開頭寫錯了，掃描後可能打不開。')).toBeVisible();
+  // The code has the right content, but that would give a wrong impression here.
+  await page.waitForTimeout(600);
+  await expect(page.getByText('已試掃，可以讀取')).toHaveCount(0);
+  await page.getByRole('button', { name: '改成 https://example.com/?fbclid=1' }).click();
+  await expect(input(page)).toHaveValue('https://example.com/?fbclid=1');
+  await expect(page.getByText('已試掃，可以讀取')).toBeVisible();
+
+  // The next suggestion takes its place, and keeps the keyboard focus.
+  const remove = page.getByRole('button', { name: '去除追蹤碼' });
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await expect(input(page)).toHaveValue('https://example.com/');
+  await page.getByRole('button', { name: '復原' }).click();
+  await expect(input(page)).toHaveValue('https://example.com/?fbclid=1');
+
+  await input(page).fill('example.com');
+  await expect(page.getByText(/網址少了開頭的 https/)).toBeVisible();
+  await page.getByRole('button', { name: '改成 https://example.com' }).click();
+  expect(decode((await download(page)).data)).toBe('https://example.com');
+  await page.getByRole('button', { name: '復原' }).click();
+  await expect(input(page)).toHaveValue('example.com');
+});
+
+test('batch: a dropped file does not close the page, and the list stays', async ({ page }) => {
+  await page.goto('');
+  await batchMode(page).click();
+  await batchInput(page).fill(tables(3));
+  const prevented = await batchInput(page).evaluate((field) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['x'], 'list.xlsx'));
+    const send = (type: string) =>
+      !field.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+    return [send('dragover'), send('drop')];
+  });
+  expect(prevented).toEqual([true, true]);
+  await expect(page.getByRole('alert')).toContainText('這裡不能拖進檔案');
+  await expect(batchInput(page)).toHaveValue(tables(3));
+  await batchInput(page).fill(tables(2));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
