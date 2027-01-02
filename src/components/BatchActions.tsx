@@ -6,6 +6,7 @@ import { DOWNLOAD_SIZE, canvasToPng, renderCode, renderSvg } from '../lib/render
 import { saveFile, savesByShareMenu } from '../lib/saveFile.ts';
 import { scanCode } from '../lib/scan.ts';
 import type { CodeStyle } from '../lib/style.ts';
+import PrintOptions, { PrintButtons } from './PrintOptions.tsx';
 import { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
 import { TEXT_BUTTON } from './SuggestionNotice.tsx';
 
@@ -13,6 +14,8 @@ interface BatchActionsProps {
   items: BatchItem[];
   style: CodeStyle;
   onPrint: (job: PrintJob) => Promise<void>;
+  printIsOpen: boolean;
+  onPrintToggle: (isOpen: boolean) => void;
   onError: (message: string | null) => void;
   /** The user has to tap once more to save this file. */
   onFileReady: (file: File | null) => void;
@@ -38,7 +41,15 @@ function nextTask(): Promise<void> {
   });
 }
 
-export default function BatchActions({ items, style, onPrint, onError, onFileReady }: BatchActionsProps) {
+export default function BatchActions({
+  items,
+  style,
+  onPrint,
+  printIsOpen,
+  onPrintToggle,
+  onError,
+  onFileReady,
+}: BatchActionsProps) {
   const [progress, setProgress] = useState<number | null>(null);
   // The numbers of the codes that could not be read, once all have been checked.
   const [failedScans, setFailedScans] = useState<number[] | null>(null);
@@ -116,22 +127,11 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
       '無法列印，請先下載全部，再列印圖片。',
     );
 
-  const printButton = (perPage: PerPage, text: string) => (
-    <button
-      type="button"
-      onClick={() => print(perPage)}
-      aria-disabled={isBusy}
-      aria-label={`列印全部，${text}`}
-      className={TEXT_BUTTON}
-    >
-      {text}
-    </button>
-  );
-  const dot = (
-    <span className="mx-2" aria-hidden="true">
-      ·
-    </span>
-  );
+  const printButton = (perPage: PerPage, text: string) => ({
+    text,
+    label: `列印全部，${text}`,
+    onClick: () => print(perPage),
+  });
 
   return (
     <div className="w-full space-y-3">
@@ -154,26 +154,23 @@ export default function BatchActions({ items, style, onPrint, onError, onFileRea
           </p>
         )}
       </div>
-      <div className="space-y-2 pointer-coarse:space-y-0">
-        <p className="text-[#6b6b6b] text-sm text-center">
-          直接列印 A4：
-          {printButton(1, '每頁一個')}
-          {dot}
-          {printButton(4, '一頁四個')}
-        </p>
-        <p className="text-[#6b6b6b] text-sm text-center">
-          小標籤：
-          {printButton(12, '一頁 12 個')}
-          {dot}
-          {printButton(24, '一頁 24 個')}
-        </p>
-        <p className="text-[#6b6b6b] text-sm text-center">
-          要印海報或招牌？{' '}
-          <button type="button" onClick={() => downloadZip('svg')} aria-disabled={isBusy} className={TEXT_BUTTON}>
-            下載全部 SVG
-          </button>
-        </p>
-      </div>
+      <PrintOptions isOpen={printIsOpen} onToggle={onPrintToggle}>
+        <PrintButtons
+          isBusy={isBusy}
+          buttons={[
+            printButton(1, '每頁一個'),
+            printButton(4, '一頁四個'),
+            printButton(12, '一頁 12 個'),
+            printButton(24, '一頁 24 個'),
+          ]}
+        />
+      </PrintOptions>
+      <p className="text-[#6b6b6b] text-sm text-center">
+        要印海報或招牌？{' '}
+        <button type="button" onClick={() => downloadZip('svg')} aria-disabled={isBusy} className={TEXT_BUTTON}>
+          下載全部 SVG
+        </button>
+      </p>
     </div>
   );
 }

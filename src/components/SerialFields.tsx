@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronDown, Hash, Link as LinkIcon, Type } from 'lucide-react';
 import { PLACEHOLDER, serialList, type Serial } from '../lib/serialList.ts';
 import ClearableField from './ClearableField.tsx';
@@ -7,6 +7,8 @@ import ClearableField from './ClearableField.tsx';
 export default function SerialFields({ onAdd }: { onAdd: (lines: string) => void }) {
   const [serial, setSerial] = useState<Serial>({ content: '', caption: '', from: '1', to: '' });
   const [error, setError] = useState('');
+  const [isOpen, setIsOpen] = useState(false);
+  const summary = useRef<HTMLElement>(null);
 
   const field = (key: keyof Serial) => ({
     id: `serial-${key}`,
@@ -20,13 +22,23 @@ export default function SerialFields({ onAdd }: { onAdd: (lines: string) => void
 
   const add = () => {
     const result = serialList(serial);
-    if ('error' in result) setError(result.error);
-    else onAdd(result.lines);
+    if ('error' in result) {
+      setError(result.error);
+      return;
+    }
+    onAdd(result.lines);
+    // Makes room for the list and the code, which are below. The pressed button disappears, so give
+    // the focus a sensible place.
+    setIsOpen(false);
+    summary.current?.focus();
   };
 
   return (
-    <details className="group mt-3 text-sm">
-      <summary className="flex items-center gap-1 py-1 pointer-coarse:min-h-11 w-fit font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]">
+    <details className="group mt-3 text-sm" open={isOpen} onToggle={(e) => setIsOpen(e.currentTarget.open)}>
+      <summary
+        ref={summary}
+        className="flex items-center gap-1 py-1 pointer-coarse:min-h-11 w-fit font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[4px] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#1a1a1a]"
+      >
         <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" aria-hidden="true" />
         自動產生連號
       </summary>
