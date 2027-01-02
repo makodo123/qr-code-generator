@@ -6,10 +6,8 @@ import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
 import { suggestAddress } from '../src/lib/address.ts';
 import { MAX_BATCH, checkBatch } from '../src/lib/batch.ts';
-import { checkContact } from '../src/lib/contact.ts';
-import { checkContactBatch, hasContactHeadings } from '../src/lib/contactBatch.ts';
-import { contactFileName, textFileName, wifiFileName } from '../src/lib/fileName.ts';
-import { EMPTY_CONTACT, parseCode } from '../src/lib/parseCode.ts';
+import { textFileName, wifiFileName } from '../src/lib/fileName.ts';
+import { parseCode } from '../src/lib/parseCode.ts';
 import {
   MAX_BYTES,
   MAX_BYTES_WITH_LOGO,
@@ -239,62 +237,6 @@ test('findTracking stays fast on huge input', () => {
   assert.ok(performance.now() - start < 1500);
 });
 
-const contact = {
-  name: '王小明', mobile: '0912-345-678', email: '', company: '', title: '', workPhone: '', website: '', address: '',
-};
-
-test('checkContact builds a vCard with only the fields that are filled in', () => {
-  assert.deepEqual(checkContact(contact), {
-    content: 'BEGIN:VCARD\nVERSION:3.0\nN:王小明;;;;\nFN:王小明\nTEL;TYPE=CELL:0912-345-678\nEND:VCARD',
-  });
-  assert.deepEqual(
-    checkContact({
-      name: ' Wang, Ming ', mobile: '０９１２ ３４５\u202C', email: 'ming＠example.com', company: 'A;B\\C',
-      title: '店長', workPhone: '02-1234-5678 #12', website: 'example.com/a?b=1,2', address: '台北市\n信義區, 1 號',
-    }),
-    {
-      content: [
-        'BEGIN:VCARD', 'VERSION:3.0', 'N:Wang\\, Ming;;;;', 'FN:Wang\\, Ming', 'ORG:A\\;B\\\\C', 'TITLE:店長',
-        'TEL;TYPE=CELL:0912 345', 'TEL;TYPE=WORK:02-1234-5678 #12', 'EMAIL:ming@example.com',
-        'URL:https://example.com/a?b=1,2', 'ADR;TYPE=WORK:;;台北市 信義區\\, 1 號;;;;', 'END:VCARD',
-      ].join('\n'),
-    },
-  );
-});
-
-test('checkContact cannot be tricked into adding extra lines', () => {
-  const result = checkContact({ ...contact, name: 'A\nTEL:999', website: 'a.com\nNOTE:x' });
-  assert.ok('hint' in result, 'an address with a blank is not a website');
-  const named = checkContact({ ...contact, name: 'A\r\nTEL:999' });
-  assert.ok('content' in named && !/^TEL:999/m.test(named.content));
-});
-
-test('checkContact asks for what is missing or unfinished', () => {
-  const hint = (change: Partial<typeof contact>) => {
-    const result = checkContact({ ...contact, ...change });
-    return 'hint' in result ? result.hint : null;
-  };
-  assert.equal(hint({ name: ' ' }), '請輸入姓名');
-  assert.equal(hint({ mobile: '' }), '請再輸入電話、Email 或其他資料');
-  assert.equal(hint({ mobile: '09' }), '手機號碼不完整');
-  assert.equal(hint({ workPhone: '分機' }), '公司電話號碼不完整');
-  for (const email of ['a', 'a@', 'a@b', 'a@b.', 'a b@c.d', '@b.c']) assert.match(hint({ email })!, /^Email 不完整/, email);
-  for (const email of ['a@b.c', 'first.last+tag@mail.example.com.tw']) assert.equal(hint({ email }), null, email);
-  for (const website of ['a', 'https://', 'http://a', 'a.', 'a b.com']) assert.match(hint({ website })!, /^網站不完整/, website);
-  for (const website of ['a.tw', 'http://a.com:8080/x', '例子.台灣', 'https://a.com?x']) assert.equal(hint({ website }), null, website);
-  assert.equal(contactFileName('王 小明'), 'qrcode-名片-王-小明');
-});
-
-test('checkContact stays fast on huge input', () => {
-  const start = performance.now();
-  for (const text of ['a'.repeat(1_000_000), 'a.'.repeat(500_000), '@'.repeat(1_000_000), ' '.repeat(1_000_000) + 'a']) {
-    checkContact({ ...contact, name: text, mobile: text, email: text, website: text });
-    checkContact({ ...contact, email: `${text}@${text}` });
-    checkContact({ ...contact, website: text });
-  }
-  assert.ok(performance.now() - start < 3000);
-});
-
 // Only the browser draws the logo itself, so the tests do not need a real canvas.
 const logo = (width: number, height: number) =>
   ({ width, height, dataUrl: 'data:image/png;base64,TEST', source: null as unknown }) as Logo;
@@ -516,7 +458,7 @@ test('checkBatch stays fast on huge input', () => {
   assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`);
 });
 
-test('parseCode: reads back every Wi-Fi network and contact card made here', () => {
+test('parseCode: reads back every Wi-Fi network made here', () => {
   for (const network of [
     { name: '小明咖啡館', password: 'coffee2026', open: false, hidden: false },
     { name: 'a;b:c,"d"\\e', password: ';:,"\\12345', open: false, hidden: true },
@@ -528,23 +470,6 @@ test('parseCode: reads back every Wi-Fi network and contact card made here', () 
     assert.deepEqual(parseCode(result.content), { mode: 'wifi', network });
   }
 
-  for (const contact of [
-    { ...EMPTY_CONTACT, name: '王小明', mobile: '0912-345-678' },
-    {
-      name: '歐陽; 小明, Jr.\\',
-      mobile: '+886 912 345 678',
-      email: 'a@example.com',
-      company: 'A;B, C',
-      title: '業務:經理',
-      workPhone: '02-1234-5678 #123',
-      website: 'https://example.com/a?b=1;c',
-      address: '台北市信義區, 1 號',
-    },
-  ]) {
-    const result = checkContact(contact);
-    assert.ok('content' in result);
-    assert.deepEqual(parseCode(result.content), { mode: 'contact', contact });
-  }
 });
 
 test('parseCode: understands codes made elsewhere', () => {
@@ -556,13 +481,6 @@ test('parseCode: understands codes made elsewhere', () => {
   assert.deepEqual(wifi('wifi:T:SAE;S:Home;P:12345678'), { name: 'Home', password: '12345678', open: false, hidden: false });
   assert.deepEqual(wifi('WIFI:S:Cafe;;'), { name: 'Cafe', password: '', open: true, hidden: false });
 
-  const card = 'BEGIN:VCARD\r\nVERSION:2.1\r\nN:Lee;Amy;;;\r\nitem1.TEL;CELL;VOICE:0912345678\r\nTEL;WORK:021234\r\n 5678\r\nORG:Example;Sales\r\nADR;WORK:;;1 Main St;Taipei;;110;Taiwan\r\nEND:VCARD\r\n';
-  assert.deepEqual(parseCode(card), {
-    mode: 'contact',
-    contact: { ...EMPTY_CONTACT, name: 'Amy Lee', mobile: '0912345678', workPhone: '0212345678', company: 'Example Sales', address: '1 Main St Taipei 110 Taiwan' },
-  });
-  const chinese = parseCode('BEGIN:VCARD\nN:王;小明;;;\nTEL:0912345678\nEND:VCARD');
-  assert.equal(chinese.mode === 'contact' && chinese.contact.name, '王小明');
 });
 
 test('parseCode: keeps everything as text that would lose details in the fields', () => {
@@ -574,16 +492,11 @@ test('parseCode: keeps everything as text that would lose details in the fields'
     'WIFI:T:WPA;S:Home;P: 12345678;;',
     'WIFI:T:WPA;S:Home;P:short;;',
     'WIFI:T:WPA;S:Home;S:Other;P:12345678;;',
-    'BEGIN:VCARD\nFN:Amy\nTEL:0912345678\nNOTE:Friend\nEND:VCARD',
-    'BEGIN:VCARD\nFN:Amy\nTEL;CELL:0912345678\nTEL;CELL:0987654321\nEND:VCARD',
-    'BEGIN:VCARD\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E7=8E=8B\nTEL:0912345678\nEND:VCARD',
-    'BEGIN:VCARD\nFN:Amy\nTEL;FAX:0212345678\nEND:VCARD',
-    'BEGIN:VCARD\nnonsense\nEND:VCARD',
+    'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Amy\r\nTEL:0912345678\r\nEND:VCARD\r\n',
     'BEGIN:VCALENDAR\nEND:VCALENDAR',
     // Not visible in the fields
     'WIFI:T:WPA;S:Cafe\nX;P:12345678;;',
     'WIFI:T:WPA;S:Cafe\u202Eeerf;P:12345678;;',
-    'BEGIN:VCARD\nFN:Amy\x85TEL:119\nTEL:0912345678\nEND:VCARD',
   ]) {
     assert.deepEqual(parseCode(content), { mode: 'text', text: content });
   }
@@ -635,59 +548,6 @@ test('serialList: puts the number where it belongs', () => {
   });
 });
 
-test('checkContactBatch: reads columns in any order by their headings', () => {
-  const text =
-    '員工編號\tE-mail\t姓 名\t電話\t手機\n' +
-    'A1\tming@example.com\t王小明\t02-1234-5678\t912345678\n\n' +
-    'A2\t\tAmy Lee\t\t0987-654-321\n';
-  assert.ok(hasContactHeadings(text));
-  const result = checkContactBatch(text);
-  assert.ok('items' in result);
-  assert.deepEqual(result.items.map(({ fileName, caption, summary }) => ({ fileName, caption, summary })), [
-    { fileName: '1-王小明', caption: '王小明', summary: '王小明 · 0912345678 · ming@example.com · 02-1234-5678' },
-    { fileName: '2-Amy-Lee', caption: 'Amy Lee', summary: 'Amy Lee · 0987-654-321' },
-  ]);
-  assert.deepEqual(parseCode(result.items[0].content), {
-    mode: 'contact',
-    contact: { ...EMPTY_CONTACT, name: '王小明', mobile: '0912345678', email: 'ming@example.com', workPhone: '02-1234-5678' },
-  });
-  assert.equal(result.skippedHeader, true);
-  assert.deepEqual(result.warnings, ['「員工編號」欄不會放進名片。', '第 2 行的電話少了開頭的 0，已自動補上。']);
-
-  const withoutNames = checkContactBatch(text, undefined, false);
-  assert.deepEqual('items' in withoutNames && withoutNames.items.map(({ caption }) => caption), ['', '']);
-});
-
-test('checkContactBatch: without headings, the order of the columns counts', () => {
-  const result = checkContactBatch('王小明，0912345678，ming@example.com\n陳小華,0987654321');
-  assert.ok('items' in result);
-  assert.deepEqual(result.items.map(({ summary }) => summary), [
-    '王小明 · 0912345678 · ming@example.com',
-    '陳小華 · 0987654321',
-  ]);
-  assert.deepEqual(result.warnings, []);
-  assert.equal(hasContactHeadings('第 1 桌\thttps://example.com'), false);
-  assert.equal(hasContactHeadings('姓名\t網頁'), false);
-});
-
-test('checkContactBatch: stops at problems and says where they are', () => {
-  const problem = (text: string, style = DEFAULT_STYLE) => {
-    const result = checkContactBatch(text, style);
-    return 'error' in result ? result.error : JSON.stringify(result);
-  };
-  assert.match(problem('姓名\t手機\n王小明\t0912345678\n\t0912345678\n陳小華\t'), /^第 3 行：請輸入姓名。（另有 1 行也有問題）$/);
-  assert.match(problem('王小明\t0912345678\tming@example'), /^第 1 行：Email 不完整/);
-  assert.match(problem('a\t0912345678\t\t\t\t\t\t\t多的'), /^第 1 行：欄位太多/);
-  assert.match(problem('姓名\t手機\t行動電話\na\t0912345678\t0912345678'), /「行動電話」和另一欄是同一種資料/);
-  assert.match(problem(`王小明\t0912345678\t\t${'測'.repeat(800)}`), /^第 1 行：內容太長/);
-  assert.match(problem('a\t0912345678\n'.repeat(201)), /最多 200 個（目前 201 個）/);
-  assert.ok('hint' in checkContactBatch(' \n'));
-  assert.ok('hint' in checkContactBatch('姓名\t手機'));
-
-  const twice = checkContactBatch('a\t0912345678\nb\t0912345678\na\t0912345678');
-  assert.deepEqual('warnings' in twice && twice.warnings, ['第 3 行和前面的人資料相同。']);
-});
-
 test('hasHiddenCharacters: finds what can disguise an address, but accepts normal text', () => {
   for (const text of ['https://evil.example/\u202Emoc.elpmaxe', 'https://exam\u200Bple.com', 'a\u00ADb', 'a\0b', 'a\x85b', 'a\uFEFFb']) {
     assert.ok(hasHiddenCharacters(text), JSON.stringify(text));
@@ -695,12 +555,6 @@ test('hasHiddenCharacters: finds what can disguise an address, but accepts norma
   for (const text of ['第一行\r\n第二行\tb', '👨‍👩‍👧 ❤️ 🏳️‍🌈', '\u3000全形　空白', 'é ü ñ', 'שלום', 'مرحبا']) {
     assert.ok(!hasHiddenCharacters(text), JSON.stringify(text));
   }
-});
-
-test('checkContact: control characters cannot start a new line of the card', () => {
-  const result = checkContact({ ...EMPTY_CONTACT, name: 'Amy\x85TEL:119', mobile: '0912\n345678', title: 'a\0\u2028b' });
-  assert.ok('content' in result);
-  assert.equal(result.content, 'BEGIN:VCARD\nVERSION:3.0\nN:Amy TEL:119;;;;\nFN:Amy TEL:119\nTITLE:a b\nTEL;TYPE=CELL:0912 345678\nEND:VCARD');
 });
 
 test('checkBatch warns about invisible characters inside an address', () => {
@@ -749,14 +603,10 @@ test('suggestAddress: leaves everything else alone', () => {
   }
 });
 
-test('lists explain addresses with mistakes and missing separators', () => {
+test('checkBatch explains addresses with mistakes', () => {
   const batch = checkBatch('第 1 桌\texample.com/1\n第 2 桌\thttps：//example.com/2\n第 3 桌\thttps://example.com/3\n第 4 桌\tabc');
   assert.deepEqual('warnings' in batch && batch.warnings, [
     '第 1 行的網址開頭不對，掃描後可能打不開，應該是「https://example.com/1」。（另有 1 行也是）',
     '第 4 行沒有網址，掃描後只會看到文字。',
   ]);
-  const people = checkContactBatch('王小明 0912345678');
-  assert.equal('error' in people && people.error, '第 1 行：姓名、電話等資料之間請用逗號隔開。');
-  const incomplete = checkContactBatch('Amy Lee');
-  assert.equal('error' in incomplete && incomplete.error, '第 1 行：請再輸入電話、Email 或其他資料。');
 });

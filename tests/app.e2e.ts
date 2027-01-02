@@ -17,8 +17,6 @@ const downloadButton = (page: Page) => page.getByRole('button', { name: /PNG/ })
 const svgButton = (page: Page) => page.getByRole('button', { name: /SVG/ });
 const copyButton = (page: Page) => page.getByRole('button', { name: '複製圖片' });
 const wifiMode = (page: Page) => page.getByText('Wi-Fi', { exact: true });
-const contactMode = (page: Page) => page.getByText('電子名片', { exact: true });
-const contactField = (page: Page, name: string) => page.getByRole('textbox', { name, exact: true });
 const wifiName = (page: Page) => page.getByRole('textbox', { name: '網路名稱' });
 const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' });
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
@@ -401,55 +399,6 @@ test('tracking parameters are only removed on request, and can be restored', asy
   await expect(page.getByText(/追蹤碼/)).toHaveCount(0);
 });
 
-test('contact card: guides through the fields and makes a vCard', async ({ page }) => {
-  await page.goto('');
-  await contactMode(page).click();
-  await expect(page.getByText('請輸入姓名')).toBeVisible();
-  await contactField(page, '姓名').fill('王小明');
-  await expect(page.getByText('請再輸入電話、Email 或其他資料')).toBeVisible();
-  await contactField(page, 'Email').fill('ming@');
-  await expect(page.getByText(/Email 不完整/)).toBeVisible();
-  await expect(downloadButton(page)).toHaveCount(0);
-  await contactField(page, 'Email').fill('ming@example.com');
-  await expect(page.getByText('掃描就能加入聯絡人')).toBeVisible();
-
-  const file = await download(page);
-  expect(decode(file.data)).toBe(
-    'BEGIN:VCARD\nVERSION:3.0\nN:王小明;;;;\nFN:王小明\nEMAIL:ming@example.com\nEND:VCARD',
-  );
-  expect(file.name).toBe('qrcode-名片-王小明.png');
-  expect((await download(page, svgButton(page))).name).toBe('qrcode-名片-王小明.svg');
-});
-
-test('contact card: extra fields open on request and stay open while they are used', async ({ page }) => {
-  await page.goto('');
-  await contactMode(page).click();
-  await contactField(page, '姓名').fill('王小明');
-  await expect(contactField(page, '地址')).toHaveCount(0);
-  await page.getByRole('button', { name: /更多欄位/ }).click();
-  await expect(contactField(page, '公司電話')).toBeFocused();
-  await contactField(page, '公司電話').fill('02-1234-5678');
-
-  await wifiMode(page).click();
-  await contactMode(page).click();
-  await expect(contactField(page, '公司電話')).toHaveValue('02-1234-5678');
-  await page.getByRole('button', { name: '清除公司電話' }).click();
-  await expect(contactField(page, '公司電話')).toBeFocused();
-  await contactField(page, '地址').fill('台北市');
-  expect(decode((await download(page)).data)).toContain('ADR;TYPE=WORK:;;台北市;;;;');
-});
-
-test('contact card: phones show the right keyboard and offer to fill in the details', async ({ page }) => {
-  await page.goto('');
-  await contactMode(page).click();
-  await expect(contactField(page, '手機')).toHaveAttribute('inputmode', 'tel');
-  await expect(contactField(page, 'Email')).toHaveAttribute('inputmode', 'email');
-  await expect(contactField(page, '姓名')).toHaveAttribute('autocomplete', 'name');
-  // A Wi-Fi password must never be stored or suggested by the browser.
-  await wifiMode(page).click();
-  await expect(wifiPassword(page)).toHaveAttribute('autocomplete', 'off');
-});
-
 test('colours: change the image, warn when hard to scan, and can be reset', async ({ page }) => {
   await page.goto('');
   await input(page).fill('colours');
@@ -488,11 +437,11 @@ test('logo: is drawn in the middle, stays scannable, and can be replaced and rem
 
   // A very wide logo, and the other types of codes, keep working.
   await logoInput(page).setInputFiles(pngFile(900, 100, [0, 0, 0]));
-  await contactMode(page).click();
-  await contactField(page, '姓名').fill('王小明');
-  await contactField(page, '手機').fill('0912345678');
+  await wifiMode(page).click();
+  await wifiName(page).fill('Cafe');
+  await wifiPassword(page).fill('coffee2026');
   file = (await download(page)).data;
-  expect(decode(file)).toContain('TEL;TYPE=CELL:0912345678');
+  expect(decode(file)).toBe('WIFI:T:WPA;S:Cafe;P:coffee2026;;');
   expect(pixel(file, 0.5, 0.5)).toEqual([0, 0, 0]);
 
   await page.getByRole('button', { name: '移除 Logo' }).click();
@@ -916,23 +865,23 @@ test.describe('layout on a computer', () => {
 
   test('the code and its buttons are next to the fields and stay in view', async ({ page }) => {
     await page.goto('');
-    await contactMode(page).click();
+    // The type with the longest form
+    await batchMode(page).click();
     const title = page.getByRole('heading', { level: 1 });
     const before = await position(title);
-    await contactField(page, '姓名').fill('王小明');
-    await contactField(page, '手機').fill('0912345678');
+    await batchInput(page).fill(tables(10));
     await expect(qrImage(page)).toBeInViewport({ ratio: 1 });
-    await expect(downloadButton(page)).toBeInViewport({ ratio: 1 });
+    await expect(batchButton(page)).toBeInViewport({ ratio: 1 });
     // Nothing jumps when the code appears.
     expect((await position(title)).y).toBe(before.y);
-    const field = await position(contactField(page, '姓名'));
+    const field = await position(batchInput(page));
     expect((await position(qrImage(page))).x).toBeGreaterThan(field.x + field.width);
 
-    await page.getByRole('button', { name: /更多欄位/ }).click();
+    await page.getByText('自動產生連號').click();
     await styleSummary(page).click();
     await page.getByRole('checkbox', { name: /記住/ }).scrollIntoViewIfNeeded();
     await expect(qrImage(page)).toBeInViewport({ ratio: 1 });
-    await expect(downloadButton(page)).toBeInViewport({ ratio: 1 });
+    await expect(batchButton(page)).toBeInViewport({ ratio: 1 });
   });
 
   test('turning a tablet keeps the open panel', async ({ page }) => {
@@ -1066,13 +1015,14 @@ test('reading: a picture of a code fills in the matching fields', async ({ page,
   await expect(wifiName(page)).toHaveValue('Cafe');
   await expect(wifiPassword(page)).toHaveValue('coffee2026');
 
-  await contactMode(page).click();
-  await readInput(page).setInputFiles(
-    await codePicture('BEGIN:VCARD\nVERSION:3.0\nFN:王小明\nTEL;TYPE=WORK:0212345678\nEND:VCARD'),
-  );
-  await expect(contactField(page, '姓名')).toHaveValue('王小明');
-  // Below "more fields", which must open.
-  await expect(contactField(page, '公司電話')).toHaveValue('0212345678');
+  // There are no fields for contact cards, so they stay as they are and give the same code again.
+  await wifiName(page).fill('');
+  const card = 'BEGIN:VCARD\nVERSION:3.0\nFN:王小明\nTEL;TYPE=WORK:0212345678\nEND:VCARD';
+  await readInput(page).setInputFiles(await codePicture(card));
+  await expect(input(page)).toHaveValue(card);
+  const again = await download(page);
+  expect(decode(again.data)).toBe(card);
+  expect(again.name).toBe('qrcode.png');
   expect(urls.filter((url) => !/^(data|blob):/.test(url) && !url.startsWith(baseURL!))).toEqual([]);
 });
 
@@ -1295,28 +1245,6 @@ test('batch: serial numbers become a list, which prints as small labels', async 
   expect(codes).toHaveLength(26);
   for (const i of [0, 23, 25]) expect(decode(await codes[i].screenshot())).toBe(`https://example.com/t/${i + 1}`);
   expect(await printPages(page, '列印全部，一頁 12 個')).toBe(3);
-});
-
-test('batch: a list of people becomes contact cards', async ({ page }) => {
-  await page.goto('');
-  await batchMode(page).click();
-  // The headings are enough to recognise it.
-  await batchInput(page).fill('姓名\t手機\t職稱\n王小明\t912345678\t經理\n陳小華\t0987654321\t設計師');
-  await expect(page.getByLabel('批次製作電子名片')).toBeChecked();
-  await expect(page.getByRole('status')).toContainText('第 2 行的電話少了開頭的 0，已自動補上。');
-  await expect(page.getByRole('list', { name: '批次清單' })).toContainText('王小明 · 0912345678 · 經理');
-
-  const files = unzipSync(new Uint8Array((await download(page, batchButton(page))).data));
-  expect(Object.keys(files)).toEqual(['1-王小明.png', '2-陳小華.png']);
-  const card = Buffer.from(files['1-王小明.png']);
-  expect(decode(card)).toBe('BEGIN:VCARD\nVERSION:3.0\nN:王小明;;;;\nFN:王小明\nTITLE:經理\nTEL;TYPE=CELL:0912345678\nEND:VCARD');
-  expect(PNG.sync.read(card).height).toBeGreaterThan(1024);
-
-  await page.getByLabel('在 QR Code 下方印出姓名').uncheck();
-  const plain = unzipSync(new Uint8Array((await download(page, batchButton(page))).data));
-  expect(PNG.sync.read(Buffer.from(plain['1-王小明.png'])).height).toBe(1024);
-  await page.getByLabel('批次製作網址或文字').check();
-  await expect(page.getByLabel('批次製作網址或文字')).toBeChecked();
 });
 
 test('an address with a mistake at the beginning is explained and can be repaired', async ({ page }) => {

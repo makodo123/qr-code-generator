@@ -3,11 +3,9 @@ import { flushSync } from 'react-dom';
 import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
 import { suggestAddress } from '../lib/address.ts';
 import { checkBatch } from '../lib/batch.ts';
-import { checkContact } from '../lib/contact.ts';
 import { useIsWide } from '../lib/device.ts';
-import { checkContactBatch, hasContactHeadings } from '../lib/contactBatch.ts';
-import { contactFileName, textFileName, wifiFileName } from '../lib/fileName.ts';
-import { EMPTY_CONTACT, EMPTY_NETWORK, parseCode } from '../lib/parseCode.ts';
+import { textFileName, wifiFileName } from '../lib/fileName.ts';
+import { EMPTY_NETWORK, parseCode } from '../lib/parseCode.ts';
 import { checkContent, detectInAppBrowser, hasHiddenCharacters, trimInvisible } from '../lib/qr.ts';
 import { DOWNLOAD_SIZE, canReadCanvas, canvasToPng, renderCode, renderPng, renderSvg } from '../lib/render.ts';
 import { saveFile, savesByShareMenu, shareFile } from '../lib/saveFile.ts';
@@ -18,9 +16,8 @@ import { useCodeReader } from '../lib/useCodeReader.ts';
 import { useStoredStyle } from '../lib/useStoredStyle.ts';
 import { checkWifi } from '../lib/wifi.ts';
 import BatchActions from './BatchActions.tsx';
-import BatchFields, { type BatchKind } from './BatchFields.tsx';
+import BatchFields from './BatchFields.tsx';
 import ClearableField from './ClearableField.tsx';
-import ContactFields from './ContactFields.tsx';
 import InstallHint from './InstallHint.tsx';
 import PrintSheet, { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
 import ReadNotice from './ReadNotice.tsx';
@@ -34,7 +31,6 @@ const PREVIEW_SIZE = 600;
 const MODES = [
   { value: 'text', label: '網址或文字', captionExample: '例如 掃我看菜單' },
   { value: 'wifi', label: 'Wi-Fi', captionExample: '例如 免費 Wi-Fi' },
-  { value: 'contact', label: '電子名片', captionExample: '例如 掃描加入聯絡人' },
   { value: 'batch', label: '批次', captionExample: '用於沒有填文字的行' },
 ] as const;
 type Mode = (typeof MODES)[number]['value'];
@@ -75,11 +71,7 @@ export default function QRCodeGenerator() {
   // The text before a suggested change was made, until it is edited again.
   const [lastTextChange, setTextChange] = useState<{ before: string; message: string } | null>(null);
   const [network, setNetwork] = useState(EMPTY_NETWORK);
-  const [contact, setContact] = useState(EMPTY_CONTACT);
   const [batchText, setBatchText] = useState('');
-  const [batchKind, setBatchKind] = useState<BatchKind>('text');
-  // Whether the names of a list of people go below their codes.
-  const [batchHasNames, setBatchHasNames] = useState(true);
   const [signHasPassword, setSignHasPassword] = useState(true);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
@@ -105,22 +97,16 @@ export default function QRCodeGenerator() {
 
   // What the fields of the chosen type add up to: content, or what is missing or wrong.
   const batch = useMemo(
-    () => {
-      if (mode !== 'batch') return null;
-      return batchKind === 'contact'
-        ? checkContactBatch(batchText, baseStyle, batchHasNames)
-        : checkBatch(batchText, baseStyle);
-    },
+    () => (mode === 'batch' ? checkBatch(batchText, baseStyle) : null),
     // Of the style, only the logo changes how much fits into a code.
-    [mode, batchKind, batchText, batchHasNames, baseStyle.logo],
+    [mode, batchText, baseStyle.logo],
   );
   const list = batch && 'items' in batch ? batch : null;
   const batchItems = list?.items ?? null;
   const wifi = mode === 'wifi' ? checkWifi(network) : null;
-  const card = mode === 'contact' ? checkContact(contact) : null;
   // Leading/trailing blanks are almost always accidental (e.g. from copy & paste)
   // and stop scanners from recognising a URL.
-  const entered = batch ?? wifi ?? card ?? { content: trimInvisible(text) };
+  const entered = batch ?? wifi ?? { content: trimInvisible(text) };
   const content = 'content' in entered ? entered.content : '';
   // The preview shows the first code of a list, with its own text.
   const firstCaption = batchItems?.[0].caption;
@@ -139,7 +125,6 @@ export default function QRCodeGenerator() {
   const inputError = 'error' in entered ? entered.error : error;
   const fileName = () => {
     if (mode === 'wifi') return wifiFileName(network.name);
-    if (mode === 'contact') return contactFileName(contact.name);
     return textFileName(content);
   };
 
@@ -236,22 +221,18 @@ export default function QRCodeGenerator() {
     reader.reset();
     setBeforeReading({
       canUndo:
-        (parsed.mode === 'text' && !!text) ||
-        (parsed.mode === 'wifi' && network !== EMPTY_NETWORK) ||
-        (parsed.mode === 'contact' && contact !== EMPTY_CONTACT),
+        (parsed.mode === 'text' && !!text) || (parsed.mode === 'wifi' && network !== EMPTY_NETWORK),
       restore: () => {
         setMode(mode);
         setText(text);
         setTextChange(lastTextChange);
         setNetwork(network);
-        setContact(contact);
         setBeforeReading(null);
       },
     });
     setMode(parsed.mode);
     setTextChange(null);
     if (parsed.mode === 'wifi') setNetwork(parsed.network);
-    else if (parsed.mode === 'contact') setContact(parsed.contact);
     else setText(parsed.text);
   };
 
@@ -412,7 +393,7 @@ export default function QRCodeGenerator() {
               </div>
               <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
             </div>
-            <p className="text-[#6b6b6b] text-sm mt-2">網址、文字、Wi-Fi、名片，也能批次產生。</p>
+            <p className="text-[#6b6b6b] text-sm mt-2">網址、文字、Wi-Fi，也能批次產生。</p>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2 lg:gap-10">
@@ -457,21 +438,13 @@ export default function QRCodeGenerator() {
                   onChange={edit(setNetwork)}
                   invalidField={wifi && 'field' in wifi ? wifi.field : null}
                 />
-              ) : mode === 'contact' ? (
-                <ContactFields contact={contact} onChange={edit(setContact)} />
               ) : (
                 <BatchFields
                   text={batchText}
                   onChange={(value) => {
-                    // Only once, so that the choice can still be changed.
-                    if (!hasContactHeadings(batchText) && hasContactHeadings(value)) setBatchKind('contact');
                     setBatchText(value);
                     reader.reset();
                   }}
-                  kind={batchKind}
-                  onKindChange={setBatchKind}
-                  hasNames={batchHasNames}
-                  onHasNamesChange={setBatchHasNames}
                   invalid={!!inputError}
                   items={batchItems}
                   skippedHeader={!!list?.skippedHeader}
@@ -617,10 +590,6 @@ export default function QRCodeGenerator() {
                         </>
                       )}
                     </p>
-                  )}
-
-                  {mode === 'contact' && (
-                    <p className="text-[#6b6b6b] text-sm text-center">用手機相機掃描就能加入聯絡人。</p>
                   )}
 
                   {batchItems && batchItems.length > 1 && (

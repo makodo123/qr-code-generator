@@ -11,8 +11,6 @@ export interface BatchItem {
   content: string;
   /** Without file extension. */
   fileName: string;
-  /** Shown in the list instead of the content, if that is hard to read. */
-  summary?: string;
 }
 
 export type BatchResult =
@@ -44,7 +42,7 @@ function parseLine(line: string): { caption: string; content: string } {
 // Checking takes a few milliseconds per code, too long to repeat for every line on every key.
 const checked = new Map<string, ReturnType<typeof checkContent>>();
 
-export function checkOnce(content: string, style: CodeStyle) {
+function checkOnce(content: string, style: CodeStyle) {
   const key = `${style.logo ? 'logo' : ''}\n${content}`;
   let result = checked.get(key);
   if (!result) {
