@@ -12,9 +12,8 @@ interface ClearableFieldProps {
   placeholder: string;
   /** Lines of a multi-line field. Without, the field has a single line. */
   rows?: number;
-  autoComplete?: string;
   /** Which keyboard phones show. */
-  inputMode?: 'tel' | 'email' | 'url' | 'numeric';
+  inputMode?: 'numeric';
   maxLength?: number;
   invalid: boolean;
 }
@@ -28,7 +27,6 @@ export default function ClearableField({
   onChange,
   placeholder,
   rows,
-  autoComplete = 'off',
   inputMode,
   maxLength,
   invalid,
@@ -42,7 +40,7 @@ export default function ClearableField({
     onChange: (e: { target: { value: string } }) => onChange(e.target.value),
     autoCapitalize: 'off',
     autoCorrect: 'off',
-    autoComplete,
+    autoComplete: 'off',
     inputMode,
     maxLength,
     spellCheck: false,

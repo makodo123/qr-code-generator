@@ -36,10 +36,6 @@ export function batchFileName(number: string, caption: string, content: string):
   return label ? `${number}-${label}` : number;
 }
 
-export function contactFileName(name: string): string {
-  return withLabel(`名片-${name}`);
-}
-
 /** Without file extension. Never contains the password. */
 export function wifiFileName(networkName: string): string {
   return withLabel(`wifi-${networkName}`);
