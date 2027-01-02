@@ -1075,6 +1075,11 @@ test('reading: warns about invisible characters that disguise an address', async
   await expect(warning).toHaveCount(0);
   await input(page).fill('https://exam\u200Bple.com');
   await expect(warning).toBeVisible();
+
+  await input(page).fill('https://good.com@evil.example/');
+  await expect(page.getByText(/實際開啟的是 evil\.example/)).toBeVisible();
+  await input(page).fill('https://good.com/@user');
+  await expect(page.getByText(/實際開啟的是/)).toHaveCount(0);
 });
 
 test('reading: problems are explained and nothing is overwritten', async ({ page }) => {

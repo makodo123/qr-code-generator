@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import QRCode from 'qrcode';
-import { suggestAddress } from '../src/lib/address.ts';
+import { disguisedWebsite, shortenAddress, suggestAddress } from '../src/lib/address.ts';
 import { MAX_BATCH, checkBatch } from '../src/lib/batch.ts';
 import { textFileName, wifiFileName } from '../src/lib/fileName.ts';
 import { parseCode } from '../src/lib/parseCode.ts';
@@ -609,4 +609,35 @@ test('checkBatch explains addresses with mistakes', () => {
     '第 1 行的網址開頭不對，掃描後可能打不開，應該是「https://example.com/1」。（另有 1 行也是）',
     '第 4 行沒有網址，掃描後只會看到文字。',
   ]);
+});
+
+test('suggestAddress never leads to another website than the one that was entered', () => {
+  for (const text of [
+    'https：//evil.c℀.example.com', 'https：//good.com@evil.example/', 'good.com@evil.example', 'good.com:80@evil.example',
+    'https:/good.com\\@evil.example', 'javascript：alert(1)//.com', 'раypal.com', 'www.\u202Egood.com',
+  ]) {
+    assert.equal(suggestAddress(text), null, text);
+  }
+});
+
+test('shortenAddress always shows the whole website', () => {
+  const long = `https://www.good.com.${'a'.repeat(50)}.evil.example`;
+  assert.equal(shortenAddress(`${long}/${'b'.repeat(100)}`), `${long}…`);
+  assert.equal(shortenAddress(`https://a.tw/${'b'.repeat(100)}`), `https://a.tw/${'b'.repeat(47)}…`);
+  assert.equal(shortenAddress('https://a.tw/b'), 'https://a.tw/b');
+});
+
+test('disguisedWebsite: finds the website behind a user name', () => {
+  for (const text of [
+    'https://good.com@evil.example/', 'https://good.com:80@evil.example', 'HTTP://www.good.com%2Flogin@evil.example?a',
+    'https:good.com@evil.example', 'https://a@b@evil.example',
+  ]) {
+    assert.equal(disguisedWebsite(text), 'evil.example', text);
+  }
+  for (const text of [
+    '', 'https://good.com', 'https://good.com/@user', 'https://good.com/a@b', 'https://good.com?mail=a@b.com',
+    'https://good.com#a@b', 'ming@example.com', 'mailto:ming@example.com', 'https://@', `https://${'a'.repeat(3000)}@b.com`,
+  ]) {
+    assert.equal(disguisedWebsite(text), null, text.slice(0, 40));
+  }
 });
