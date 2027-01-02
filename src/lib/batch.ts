@@ -1,4 +1,4 @@
-import { suggestAddress } from './address.ts';
+import { shortenAddress, suggestAddress } from './address.ts';
 import { batchFileName } from './fileName.ts';
 import { checkContent, hasHiddenCharacters, trimInvisible } from './qr.ts';
 import { DEFAULT_STYLE, MAX_CAPTION, type CodeStyle } from './style.ts';
@@ -63,7 +63,7 @@ function findWarnings(rows: { number: number; content: string }[]): string[] {
   for (const row of rows) {
     const suggestion = suggestAddress(row.content);
     if (suggestion) {
-      brokenWarnings.push(`第 ${row.number} 行的網址開頭不對，掃描後可能打不開，應該是「${suggestion.address}」。`);
+      brokenWarnings.push(`第 ${row.number} 行的網址開頭不對，掃描後可能打不開，應該是「${shortenAddress(suggestion.address)}」。`);
     } else if (!isWebsite(row.content)) plain.push(row);
   }
   const plainWarnings =

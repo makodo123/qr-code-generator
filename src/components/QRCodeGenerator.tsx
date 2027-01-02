@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info, Type } from 'lucide-react';
-import { suggestAddress } from '../lib/address.ts';
+import { disguisedWebsite, shortenAddress, suggestAddress } from '../lib/address.ts';
 import { checkBatch } from '../lib/batch.ts';
 import { isIos, useIsWide } from '../lib/device.ts';
 import { textFileName, wifiFileName } from '../lib/fileName.ts';
@@ -67,8 +67,6 @@ function canCopyImages(): boolean {
   );
 }
 
-const shorten = (address: string) => (address.length > 60 ? `${address.slice(0, 60)}…` : address);
-
 export default function QRCodeGenerator() {
   const [mode, setMode] = useState<Mode>('text');
   const [text, setText] = useState('');
@@ -122,6 +120,7 @@ export default function QRCodeGenerator() {
   );
   const tracking = mode === 'text' ? findTracking(content) : null;
   const suggestion = mode === 'text' ? suggestAddress(content) : null;
+  const website = mode === 'text' ? disguisedWebsite(content) : null;
   const textChange = mode === 'text' ? lastTextChange : null;
   const changeText = (value: string, message: string) => {
     setTextChange({ before: text, message });
@@ -485,6 +484,11 @@ export default function QRCodeGenerator() {
                 {colorProblem && (
                   <p className="mt-3 text-amber-700 text-sm text-center">{colorProblem}</p>
                 )}
+                {website && (
+                  <p className="mt-3 text-amber-700 text-sm text-center wrap-anywhere">
+                    這個網址實際開啟的是 {website}，@ 前面的文字可能是用來誤導的。請先確認來源再使用。
+                  </p>
+                )}
                 {mode === 'text' && hasHiddenCharacters(content) && (
                   <p className="mt-3 text-amber-700 text-sm text-center">
                     內容含有看不見的特殊字元，畫面上看到的可能和實際不同。如果是網址，請先確認來源再使用。
@@ -512,7 +516,7 @@ export default function QRCodeGenerator() {
               {/* One after the other, because each changes the same text. */}
               {suggestion ? (
                 <SuggestionNotice
-                  action={`改成 ${shorten(suggestion.address)}`}
+                  action={`改成 ${shortenAddress(suggestion.address)}`}
                   onAction={() => changeText(suggestion.address, '已修正網址。')}
                 >
                   {suggestion.problem === 'missing'
