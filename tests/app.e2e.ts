@@ -22,6 +22,7 @@ const wifiPassword = (page: Page) => page.getByRole('textbox', { name: '密碼' 
 const shareButton = (page: Page) => page.getByRole('button', { name: /分享/ });
 
 const styleSummary = (page: Page) => page.getByText('自訂顏色、Logo 和文字');
+const printSummary = (page: Page) => page.getByText('列印', { exact: true });
 const logoInput = (page: Page) => page.getByLabel(/(選擇|更換) Logo/);
 
 function pngFile(width: number, height: number, color: [number, number, number]) {
@@ -211,7 +212,7 @@ test('keyboard only, with a focus outline in high-contrast mode', async ({ page 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: '清除網址或文字' })).toBeFocused();
   await page.keyboard.press('Tab');
-  const styleToggle = page.locator('summary');
+  const styleToggle = page.locator('summary').first();
   await expect(styleToggle).toBeFocused();
   await expect(styleToggle).not.toHaveCSS('outline-style', 'none');
   await page.keyboard.press('Enter');
@@ -348,6 +349,7 @@ test.describe('on a phone', () => {
 test('the SVG file shows the same content at any size', async ({ page, context }) => {
   await page.goto('');
   await input(page).fill('https://example.com/繁體中文');
+  await expect(page.getByText(/要印海報或招牌/)).toHaveText('要印海報或招牌？ 下載 SVG 向量檔');
   const file = await download(page, svgButton(page));
   expect(file.name).toBe('qrcode-example.com.svg');
 
@@ -537,6 +539,9 @@ test('printing: one or several codes on a single page, without the rest of the s
   await input(page).fill('print me');
   await styleSummary(page).click();
   await caption(page).fill('掃我');
+  // Out of the way until it is needed
+  await expect(page.getByRole('button', { name: '列印，整頁一個' })).toBeHidden();
+  await printSummary(page).click();
   for (const [name, copies] of [
     ['列印，整頁一個', 1],
     ['列印，一頁四個', 4],
@@ -659,6 +664,7 @@ test('batch: prints different codes, page by page', async ({ page }) => {
   await page.goto('');
   await batchMode(page).click();
   await batchInput(page).fill(tables(6));
+  await printSummary(page).click();
   for (const [name, pages] of [['列印全部，一頁四個', 2], ['列印全部，每頁一個', 6]] as const) {
     await page.getByRole('button', { name }).click();
     await expect(page.locator('html[data-printed]')).toBeAttached();
@@ -808,6 +814,17 @@ test.describe('on an iPhone', () => {
     await expect(downloadButton(page)).toHaveText('下載 QR Code');
   });
 
+  test('sharing comes first, because downloads do not end up in the photos', async ({ page }) => {
+    await fakeShare(page, null);
+    await page.goto('');
+    await input(page).fill('abc');
+    await expect(page.getByText('選「儲存影像」就會存進相簿。')).toBeVisible();
+    const share = (await shareButton(page).boundingBox())!;
+    const save = (await downloadButton(page).boundingBox())!;
+    expect(share.y).toBeLessThan(save.y);
+    expect(decode((await download(page)).data)).toBe('abc');
+  });
+
   test('the installed app saves with the share menu, because downloads get stuck', async ({ page }) => {
     await fakeApp(page, 0);
     let downloads = 0;
@@ -902,6 +919,7 @@ test.describe('layout on a phone', () => {
     await page.goto('');
     await input(page).fill('https://example.com/menu');
     await expect(downloadButton(page)).toBeInViewport({ ratio: 1 });
+    await expect(printSummary(page)).toBeVisible();
   });
 
   test('the style panel is right below the code, and stays when the code disappears', async ({ page }) => {
@@ -927,6 +945,7 @@ test.describe('layout on a phone', () => {
     await styleSummary(page).click();
     await logoInput(page).setInputFiles(pngFile(50, 50, [0, 0, 0]));
     await expect(page.getByRole('button', { name: '移除 Logo' })).toBeVisible();
+    await printSummary(page).click();
     const check = async () => {
       // The file input itself is hidden, its label is what people tap.
       const targets = page.locator('button, summary, label:has(input[type=file])');
@@ -1134,6 +1153,7 @@ test('test scan: a batch is checked completely', async ({ page }) => {
   await page.getByRole('textbox', { name: '每行一個 QR Code' }).fill('a\nb\nc');
   await download(page, page.getByRole('button', { name: /下載全部（/ }));
   await expect(page.getByText('已試掃全部 3 個，都可以讀取。')).toBeVisible();
+  await expect(page.getByText(/要印海報或招牌/)).toHaveText('要印海報或招牌？ 下載全部 SVG');
 
   await styleSummary(page).click();
   await page.getByLabel('圖案顏色').fill('#fefefe');
@@ -1170,7 +1190,9 @@ async function printPages(page: Page, button: string) {
     document.documentElement.removeAttribute('data-printed');
     window.print = () => document.documentElement.setAttribute('data-printed', '');
   });
-  await page.getByRole('button', { name: button }).click();
+  const press = page.getByRole('button', { name: button });
+  if (!(await press.isVisible())) await printSummary(page).click();
+  await press.click();
   await expect(page.locator('html[data-printed]')).toBeAttached();
   await page.emulateMedia({ media: 'print' });
   const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
@@ -1194,19 +1216,20 @@ test('Wi-Fi sign: prints the title, name and password next to the code', async (
   }
 
   await page.emulateMedia({ media: 'screen' });
-  await page.getByLabel('告示牌上印出密碼').uncheck();
+  const withPassword = page.getByLabel('印出密碼');
+  await withPassword.uncheck();
   // The old sheet, which still has the password, must not be left behind.
   await expect(sheet).toHaveCount(0);
-  await styleSummary(page).click();
-  await caption(page).fill('訪客專用');
+  const title = page.getByRole('textbox', { name: '標題' });
+  await title.fill('訪客專用');
   await printPages(page, '列印，整頁一張');
   await expect(sheet).toContainText('訪客專用');
   await expect(sheet).not.toContainText('密碼');
 
   // The longest values still fit on one page.
   await page.emulateMedia({ media: 'screen' });
-  await page.getByLabel('告示牌上印出密碼').check();
-  await caption(page).fill('測'.repeat(30));
+  await withPassword.check();
+  await title.fill('測'.repeat(30));
   await wifiName(page).fill('W'.repeat(32));
   await wifiPassword(page).fill('W'.repeat(63));
   for (const button of ['列印，整頁一張', '列印，一頁兩張']) {
@@ -1216,7 +1239,7 @@ test('Wi-Fi sign: prints the title, name and password next to the code', async (
 
   await page.emulateMedia({ media: 'screen' });
   await page.getByLabel('這個網路沒有密碼').check();
-  await expect(page.getByLabel('告示牌上印出密碼')).toHaveCount(0);
+  await expect(withPassword).toHaveCount(0);
   await printPages(page, '列印，整頁一張');
   await expect(sheet).toContainText('不需要密碼');
 });
@@ -1234,7 +1257,11 @@ test('batch: serial numbers become a list, which prints as small labels', async 
   await page.getByRole('textbox', { name: '到', exact: true }).fill('24');
   await add.click();
   await expect(page.getByText('共 24 個')).toBeVisible();
+  // Closes, so that the list and the code are not far below.
+  await expect(add).toBeHidden();
+  await expect(page.locator('summary', { hasText: '自動產生連號' })).toBeFocused();
   // More numbers go to the end.
+  await page.getByText('自動產生連號').click();
   await page.getByRole('textbox', { name: '從', exact: true }).fill('25');
   await page.getByRole('textbox', { name: '到', exact: true }).fill('26');
   await add.click();

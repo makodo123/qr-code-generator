@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info } from 'lucide-react';
+import { Check, Copy, Download, ImageUp, QrCode, Link as LinkIcon, Share2, Info, Type } from 'lucide-react';
 import { suggestAddress } from '../lib/address.ts';
 import { checkBatch } from '../lib/batch.ts';
-import { useIsWide } from '../lib/device.ts';
+import { isIos, useIsWide } from '../lib/device.ts';
 import { textFileName, wifiFileName } from '../lib/fileName.ts';
 import { EMPTY_NETWORK, parseCode } from '../lib/parseCode.ts';
 import { checkContent, detectInAppBrowser, hasHiddenCharacters, trimInvisible } from '../lib/qr.ts';
 import { DOWNLOAD_SIZE, canReadCanvas, canvasToPng, renderCode, renderPng, renderSvg } from '../lib/render.ts';
 import { saveFile, savesByShareMenu, shareFile } from '../lib/saveFile.ts';
 import { scanCode, type ScanResult } from '../lib/scan.ts';
-import { colorWarning, type CodeStyle } from '../lib/style.ts';
+import { MAX_CAPTION, colorWarning, type CodeStyle } from '../lib/style.ts';
 import { findTracking } from '../lib/tracking.ts';
 import { useCodeReader } from '../lib/useCodeReader.ts';
 import { useStoredStyle } from '../lib/useStoredStyle.ts';
@@ -19,6 +19,7 @@ import BatchActions from './BatchActions.tsx';
 import BatchFields from './BatchFields.tsx';
 import ClearableField from './ClearableField.tsx';
 import InstallHint from './InstallHint.tsx';
+import PrintOptions, { PrintButtons } from './PrintOptions.tsx';
 import PrintSheet, { PRINT_SIZE, type PerPage, type PrintJob } from './PrintSheet.tsx';
 import ReadNotice from './ReadNotice.tsx';
 import SuggestionNotice, { TEXT_BUTTON } from './SuggestionNotice.tsx';
@@ -27,6 +28,7 @@ import WifiFields from './WifiFields.tsx';
 
 // Rendered at 3x the on-screen size so it stays sharp on high-DPI screens.
 const PREVIEW_SIZE = 600;
+const DEFAULT_SIGN_TITLE = '免費 Wi-Fi';
 
 const MODES = [
   { value: 'text', label: '網址或文字', captionExample: '例如 掃我看菜單' },
@@ -35,6 +37,8 @@ const MODES = [
 ] as const;
 type Mode = (typeof MODES)[number]['value'];
 
+const PRIMARY_BUTTON =
+  'w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]';
 const SECONDARY_BUTTON =
   'flex-1 flex items-center justify-center space-x-2 border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#1a1a1a] py-3.5 px-3 rounded-[16px] transition-colors font-medium text-sm whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]';
 
@@ -72,7 +76,9 @@ export default function QRCodeGenerator() {
   const [lastTextChange, setTextChange] = useState<{ before: string; message: string } | null>(null);
   const [network, setNetwork] = useState(EMPTY_NETWORK);
   const [batchText, setBatchText] = useState('');
+  const [signTitle, setSignTitle] = useState('');
   const [signHasPassword, setSignHasPassword] = useState(true);
+  const [printIsOpen, setPrintIsOpen] = useState(false);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [error, setError] = useState('');
   // A failed download/copy/share. Tied to the content it happened for, because it can still arrive
@@ -134,7 +140,7 @@ export default function QRCodeGenerator() {
     setCopied(false);
     setPrintJob(null);
     setReadyFile(null);
-  }, [content, style, batchItems, signHasPassword]);
+  }, [content, style, batchItems, signTitle, signHasPassword]);
 
   useEffect(() => {
     if (!copied) return;
@@ -302,15 +308,13 @@ export default function QRCodeGenerator() {
     }
   };
 
-  const signTitle = trimInvisible(baseStyle.caption) || '免費 Wi-Fi';
-
   const handlePrintSign = async (perPage: 1 | 2) => {
     if (!content || !qrImageUrl) return;
     setActionError(null);
     try {
       const canvas = await renderCode(content, { ...style, caption: '' }, PRINT_SIZE[perPage]);
       const password = network.open ? null : signHasPassword ? trimInvisible(network.password) : undefined;
-      const sign = { title: signTitle, name: trimInvisible(network.name), password };
+      const sign = { title: trimInvisible(signTitle) || DEFAULT_SIGN_TITLE, name: trimInvisible(network.name), password };
       await print({ sign, imageUrl: canvas.toDataURL(), perPage });
     } catch {
       setActionError({ content, message: '無法列印，請先「下載 QR Code」再列印圖片。' });
@@ -355,15 +359,31 @@ export default function QRCodeGenerator() {
     }
   };
 
-  const printButton = (onClick: () => void, text: string) => (
-    <button type="button" onClick={onClick} aria-label={`列印，${text}`} className={TEXT_BUTTON}>
-      {text}
+  const printButton = (onClick: () => void, text: string) => ({ text, label: `列印，${text}`, onClick });
+
+  // Downloads on iPhones end up in the app for files, where few people look for a picture.
+  // Installed as an app, the other button opens the share menu as well.
+  const sharesFirst = isIos && shareSupported && !savesByShareMenu;
+  const shareButton = (
+    <button
+      type="button"
+      onClick={handleShare}
+      className={sharesFirst ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+    >
+      <Share2 className="w-4 h-4" aria-hidden="true" />
+      <span>分享或儲存圖片</span>
     </button>
   );
-  const dot = (
-    <span className="mx-2" aria-hidden="true">
-      ·
-    </span>
+  const downloadButton = (
+    <button
+      type="button"
+      onClick={handleDownload}
+      aria-label={`${savesByShareMenu ? '儲存或分享圖片' : '下載 QR Code'}（PNG 圖檔）`}
+      className={sharesFirst ? SECONDARY_BUTTON : PRIMARY_BUTTON}
+    >
+      <Download className="w-4 h-4" aria-hidden="true" />
+      <span>{savesByShareMenu ? '儲存或分享圖片' : '下載 QR Code'}</span>
+    </button>
   );
 
   const styleFields = (
@@ -393,7 +413,6 @@ export default function QRCodeGenerator() {
               </div>
               <h1 className="text-2xl font-semibold tracking-tight">QR Code 產生器</h1>
             </div>
-            <p className="text-[#6b6b6b] text-sm mt-2">網址、文字、Wi-Fi，也能批次產生。</p>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2 lg:gap-10">
@@ -635,21 +654,22 @@ export default function QRCodeGenerator() {
                         items={batchItems}
                         style={baseStyle}
                         onPrint={print}
+                        printIsOpen={printIsOpen}
+                        onPrintToggle={setPrintIsOpen}
                         onFileReady={setReadyFile}
                         onError={(message) => setActionError(message ? { content, message } : null)}
                       />
                     )
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onClick={handleDownload}
-                        aria-label={`${savesByShareMenu ? '儲存或分享圖片' : '下載 QR Code'}（PNG 圖檔）`}
-                        className="w-full flex items-center justify-center space-x-2 bg-[#1a1a1a] hover:bg-[#333333] text-white py-3.5 rounded-[16px] transition-colors font-medium text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1a1a1a]"
-                      >
-                        <Download className="w-4 h-4" aria-hidden="true" />
-                        <span>{savesByShareMenu ? '儲存或分享圖片' : '下載 QR Code'}</span>
-                      </button>
+                      {sharesFirst ? (
+                        <>
+                          {shareButton}
+                          <p className="text-[#6b6b6b] text-xs text-center">選「儲存影像」就會存進相簿。</p>
+                        </>
+                      ) : (
+                        downloadButton
+                      )}
                       <div className="flex flex-wrap gap-3 empty:hidden">
                         {copySupported && (
                           <button type="button" onClick={handleCopy} className={SECONDARY_BUTTON}>
@@ -661,62 +681,60 @@ export default function QRCodeGenerator() {
                             <span>{copied ? '已複製' : '複製圖片'}</span>
                           </button>
                         )}
-                        {shareSupported && !savesByShareMenu && (
-                          <button type="button" onClick={handleShare} className={SECONDARY_BUTTON}>
-                            <Share2 className="w-4 h-4" aria-hidden="true" />
-                            <span>分享或儲存圖片</span>
-                          </button>
-                        )}
+                        {sharesFirst ? downloadButton : shareSupported && !savesByShareMenu && shareButton}
                       </div>
-                      <div className="space-y-2 pointer-coarse:space-y-0">
-                        {!inAppBrowser && (
-                          // The browsers inside other apps cannot print.
-                          <>
-                            <p className="text-[#6b6b6b] text-sm text-center">
-                              直接列印 A4：
-                              {printButton(() => handlePrint(1), '整頁一個')}
-                              {dot}
-                              {printButton(() => handlePrint(4), '一頁四個')}
-                            </p>
-                            <p className="text-[#6b6b6b] text-sm text-center">
-                              小標籤：
-                              {printButton(() => handlePrint(12), '一頁 12 個')}
-                              {dot}
-                              {printButton(() => handlePrint(24), '一頁 24 個')}
-                            </p>
-                            {mode === 'wifi' && (
-                              <div className="text-[#6b6b6b] text-sm text-center">
-                                <p>
-                                  Wi-Fi 告示牌：
-                                  {printButton(() => handlePrintSign(1), '整頁一張')}
-                                  {dot}
-                                  {printButton(() => handlePrintSign(2), '一頁兩張')}
-                                </p>
-                                {!network.open && (
-                                  <label className="inline-flex items-center gap-2 py-1 pointer-coarse:min-h-11 text-[#333333] cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={signHasPassword}
-                                      onChange={(e) => setSignHasPassword(e.target.checked)}
-                                      className="w-4 h-4 shrink-0 accent-[#1a1a1a]"
-                                    />
-                                    告示牌上印出密碼
-                                  </label>
-                                )}
-                                <p className="text-xs">
-                                  標題是「{signTitle}」，可在「QR Code 下方的文字」修改。
-                                </p>
-                              </div>
-                            )}
-                          </>
-                        )}
-                        <p className="text-[#6b6b6b] text-sm text-center">
-                          要印海報或招牌？{' '}
-                          <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
-                            下載 SVG 向量檔
-                          </button>
-                        </p>
-                      </div>
+                      {!inAppBrowser && (
+                        // The browsers inside other apps cannot print.
+                        <PrintOptions isOpen={printIsOpen} onToggle={setPrintIsOpen}>
+                          {mode === 'wifi' && <p className="font-medium">只印 QR Code</p>}
+                          <PrintButtons
+                            buttons={[
+                              printButton(() => handlePrint(1), '整頁一個'),
+                              printButton(() => handlePrint(4), '一頁四個'),
+                              printButton(() => handlePrint(12), '一頁 12 個'),
+                              printButton(() => handlePrint(24), '一頁 24 個'),
+                            ]}
+                          />
+                          {mode === 'wifi' && (
+                            <div className="space-y-3 border-t border-[#d4d4d4] pt-3">
+                              <p className="font-medium">Wi-Fi 告示牌，附網路名稱</p>
+                              <ClearableField
+                                id="sign-title"
+                                label="標題"
+                                icon={<Type className="h-5 w-5" aria-hidden="true" />}
+                                value={signTitle}
+                                onChange={setSignTitle}
+                                placeholder={DEFAULT_SIGN_TITLE}
+                                maxLength={MAX_CAPTION}
+                                invalid={false}
+                              />
+                              {!network.open && (
+                                <label className="flex items-center gap-2 py-1 pointer-coarse:min-h-11 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={signHasPassword}
+                                    onChange={(e) => setSignHasPassword(e.target.checked)}
+                                    className="w-4 h-4 shrink-0 accent-[#1a1a1a]"
+                                  />
+                                  印出密碼
+                                </label>
+                              )}
+                              <PrintButtons
+                                buttons={[
+                                  printButton(() => handlePrintSign(1), '整頁一張'),
+                                  printButton(() => handlePrintSign(2), '一頁兩張'),
+                                ]}
+                              />
+                            </div>
+                          )}
+                        </PrintOptions>
+                      )}
+                      <p className="text-[#6b6b6b] text-sm text-center">
+                        要印海報或招牌？{' '}
+                        <button type="button" onClick={handleDownloadSvg} className={TEXT_BUTTON}>
+                          下載 SVG 向量檔
+                        </button>
+                      </p>
                     </>
                   )}
                   {readyFile && (
